@@ -2,6 +2,14 @@
 import type { Folder } from './api'
 import SaveBar from './SaveBar.vue'
 import { useConfig } from './useConfig'
+import { canPickFolders, pickFolder } from './folderPicker'
+
+const pickable = canPickFolders()
+
+async function browse(f: Folder, field: 'input' | 'output' | 'backup', title: string) {
+  const path = await pickFolder(title)
+  if (path) f[field] = path
+}
 
 const { config, error, save } = useConfig()
 
@@ -46,9 +54,15 @@ function removeFolder(f: Folder) {
          table columns cut them off. -->
     <div v-for="(f, i) in config.folders" :key="i" class="folder">
       <label :for="`in-${i}`">Input</label>
-      <input :id="`in-${i}`" v-model="f.input" type="text" placeholder="/volume1/documents/incoming" />
+      <div class="path">
+        <input :id="`in-${i}`" v-model="f.input" type="text" placeholder="/volume1/documents/incoming" />
+        <button v-if="pickable" type="button" @click="browse(f, 'input', 'Choose input folder')">Select</button>
+      </div>
       <label :for="`out-${i}`">Output</label>
-      <input :id="`out-${i}`" v-model="f.output" type="text" placeholder="/volume1/documents/$YYYY" />
+      <div class="path">
+        <input :id="`out-${i}`" v-model="f.output" type="text" placeholder="/volume1/documents/$YYYY" />
+        <button v-if="pickable" type="button" @click="browse(f, 'output', 'Choose output folder')">Select</button>
+      </div>
       <label :for="`name-${i}`">File name</label>
       <input
         :id="`name-${i}`"
@@ -76,6 +90,13 @@ function removeFolder(f: Folder) {
           aria-label="Folder for originals"
           placeholder="/volume1/documents/originals"
         />
+        <button
+          v-if="pickable && f.original === 'backup'"
+          type="button"
+          @click="browse(f, 'backup', 'Choose folder for originals')"
+        >
+          Select
+        </button>
       </div>
       <span></span>
       <div class="folder-actions">
@@ -104,6 +125,11 @@ function removeFolder(f: Folder) {
 
 .arrival {
   justify-self: start;
+}
+
+.path {
+  display: flex;
+  gap: 6px;
 }
 
 .original {
