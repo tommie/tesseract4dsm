@@ -24,5 +24,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The UI's API requires an administrator's DSM session and its CSRF token.
 - Files in watched folders are never followed through symbolic links, and folders that resolve through one are refused, since other users can write to shared folders. Input files are limited to 512 MB, and decoding hostile PDFs is bounded in memory.
 - Model downloads are pinned to commits of the tesseract-ocr repositories and checked against SHA-256 sums.
-### Changed
 
