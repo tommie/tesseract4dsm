@@ -72,13 +72,43 @@ fn filter_names(dict: &Dictionary) -> Vec<Vec<u8>> {
     }
 }
 
+fn is_image_filter(name: &[u8]) -> bool {
+    matches!(name, b"DCTDecode" | b"DCT" | b"CCITTFaxDecode" | b"CCF" | b"JBIG2Decode" | b"JPXDecode")
+}
+
+/// Largest encoded (still compressed) image we accept after undoing generic
+/// filters, as a guard against decompression bombs.
+const MAX_ENCODED: usize = 256 * 1024 * 1024;
+
+/// Applies the first `n` (generic) filters of `stream`'s chain, returning the
+/// data still encoded with the remaining image filter.
+///
+/// lopdf only decodes whole chains and doesn't know image filters, so we
+/// decode a copy whose /Filter and /DecodeParms are cut to the first `n`.
+fn undo_generic_filters(doc: &Document, stream: &Stream, n: usize) -> Result<Vec<u8>> {
+    let filters = filter_names(&stream.dict);
+    let mut pre = Stream::new(stream.dict.clone(), stream.content.clone());
+    pre.dict.set("Filter", Object::Array(filters[..n].iter().map(|f| Object::Name(f.clone())).collect()));
+    match stream.dict.get(b"DecodeParms").ok().map(|o| doc.dereference(o).map(|(_, o)| o)) {
+        Some(Ok(Object::Array(parms))) => {
+            pre.dict.set("DecodeParms", Object::Array(parms.iter().take(n).cloned().collect()));
+        }
+        // A single dictionary belongs to a single filter; with a chain it
+        // is malformed, and the image filter is the one that has parameters.
+        _ => {
+            pre.dict.remove(b"DecodeParms");
+        }
+    }
+    pre.decompressed_content_with_limit(MAX_ENCODED).context("undoing filters before the image filter")
+}
+
 fn decode_parms<'a>(doc: &'a Document, dict: &'a Dictionary) -> Option<&'a Dictionary> {
     let obj = dict.get(b"DecodeParms").ok()?;
     let obj = doc.dereference(obj).ok()?.1;
     match obj {
         Object::Dictionary(d) => Some(d),
-        // With an array of filters we only support a single image filter, so
-        // its parameters are the last entry.
+        // With an array of filters, the image filter is last, and so are
+        // its parameters.
         Object::Array(a) => doc.dereference(a.last()?).ok()?.1.as_dict().ok(),
         _ => None,
     }
@@ -173,10 +203,8 @@ impl EncodedImage {
             Some(b"JPXDecode") => bail!("JPEG 2000 images are not supported"),
             _ => Codec::Raw,
         };
-        if codec != Codec::Raw && filters.len() > 1 {
-            // lopdf only exposes decoding of the whole filter chain, which
-            // fails on image filters. Scanners don't produce such chains.
-            bail!("image filter chains ({} filters) are not supported", filters.len());
+        if codec != Codec::Raw && filters[..filters.len() - 1].iter().any(|f| is_image_filter(f)) {
+            bail!("image filter chains with several image filters are not supported");
         }
 
         let (color, bits_per_component) = if is_mask || matches!(codec, Codec::Ccitt | Codec::Jbig2) {
@@ -229,6 +257,8 @@ impl EncodedImage {
                 let row = (width as u64 * comps * bits_per_component as u64).div_ceil(8);
                 stream.decompressed_content_with_limit((row * height as u64 + 4096) as usize)?
             }
+            // E.g. Ghostscript writes JPEGs as [/FlateDecode /DCTDecode].
+            _ if filters.len() > 1 => undo_generic_filters(doc, stream, filters.len() - 1)?,
             _ => stream.content.clone(),
         };
 
@@ -433,4 +463,23 @@ fn to_gray(data: &[u8], comps: usize, cmyk: bool) -> Vec<u8> {
             _ => ((c[0] as u32 * 299 + c[1] as u32 * 587 + c[2] as u32 * 114) / 1000) as u8,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use lopdf::dictionary;
+
+    #[test]
+    fn generic_filters_before_image_filter() {
+        let doc = Document::new();
+        let stream = Stream::new(
+            dictionary! {
+                "Filter" => vec![Object::Name(b"ASCIIHexDecode".to_vec()), Object::Name(b"DCTDecode".to_vec())],
+                "DecodeParms" => vec![Object::Null, Object::Null],
+            },
+            b"616263>".to_vec(),
+        );
+        assert_eq!(undo_generic_filters(&doc, &stream, 1).unwrap(), b"abc");
+    }
 }
