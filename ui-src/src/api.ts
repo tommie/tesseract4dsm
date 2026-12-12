@@ -7,6 +7,7 @@ export interface Folder {
   original: 'backup' | 'delete'
   backup: string | null
   name: string | null
+  arrival: 'mtime' | 'created' | 'filename'
 }
 
 export interface DateLabels {
@@ -53,6 +54,7 @@ export interface Job {
     original_moved_to?: string
     retried?: boolean
     document_date?: { date: string; reason: string } | null
+    arrival?: string | null
   }
   has_log: boolean
 }

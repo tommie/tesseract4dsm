@@ -19,11 +19,11 @@ use inotify::{Inotify, WatchMask};
 use serde::Serialize;
 
 use crate::config::{Config, FAILED_DIR, Folder, Original};
-use crate::dates;
 use crate::db::{Db, Details, Status};
 use crate::models::{self, Event, ModelSet, Progress};
 use crate::ocr::{self, EngineConfig, Pool};
 use crate::template::{self, Date};
+use crate::{arrival, dates};
 
 pub struct Paths {
     pub config: PathBuf,
@@ -628,7 +628,14 @@ impl Daemon {
 
         // Arrival placeholders use the file's mtime (≈ scan time) rather than
         // now, so a backlog processed later still lands in the right folder.
-        let arrival = Date::local(meta.modified()?);
+        let file_name = input.file_name().context("input has no file name")?.to_string_lossy().into_owned();
+        let (arrival, source) = arrival::resolve(folder.arrival, meta.modified()?, report.pdf_created, &file_name);
+        let when = format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+            arrival.year, arrival.month, arrival.day, arrival.hour, arrival.minute, arrival.second
+        );
+        log::info!("arrival time {when} from the {source}");
+        details.arrival = Some(format!("{when}, from the {source}"));
         let texts: Vec<&str> = report.pages.iter().map(|p| p.text.as_str()).collect();
         let mut words = std::collections::BTreeMap::new();
         for (l, n) in report.pages.iter().flat_map(|p| &p.languages) {
@@ -645,7 +652,6 @@ impl Daemon {
                 None
             }
         };
-        let file_name = input.file_name().context("input has no file name")?.to_string_lossy().into_owned();
         let stem = file_name.strip_suffix(".pdf").or_else(|| file_name.strip_suffix(".PDF")).unwrap_or(&file_name);
         let ctx = template::Context { arrival, document, name: stem };
         let out_dir = template::expand(&folder.output, &ctx)?;

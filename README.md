@@ -28,6 +28,12 @@ mode, as a single static binary without Docker or Python.
   `$DOC_YY`, `$DOC_MM`, `$DOC_DD` from the document's date). A folder can
   also set an output file name template, e.g.
   `$DOC_YYYY-$DOC_MM-$DOC_DD $NAME` (`$NAME` is the original name).
+- The arrival time comes, per folder, from the file's modification time
+  (default), the PDF's creation date, or a date and time in the file name
+  (`Scan_20250319_123045`, `2025-03-19 12.30`; year first only), the latter
+  two falling back to the modification time. Scanners differ: the Brother
+  MFC-J6920DW writes no PDF metadata, so only the modification time holds
+  its scan time.
 - The document date is the first date right after one of the configured
   labels (Settings › Document dates, per language, e.g. "Fakturadatum",
   "Invoice date"); dates after labels of other dates ("Due date") are never

@@ -83,6 +83,10 @@ const retry = () =>
       <dt>{{ job.status === 'failed' ? 'Moved to' : 'Original' }}</dt>
       <dd class="mono">{{ job.details.original_moved_to }}</dd>
     </template>
+    <template v-if="job.details.arrival">
+      <dt>Arrival time</dt>
+      <dd>{{ job.details.arrival }}</dd>
+    </template>
     <template v-if="job.details.report">
       <dt>Document date</dt>
       <dd>

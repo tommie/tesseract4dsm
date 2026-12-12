@@ -6,7 +6,15 @@ import { useConfig } from './useConfig'
 const { config, error, save } = useConfig()
 
 function addFolder() {
-  config.value?.folders.push({ enabled: true, input: '', output: '', original: 'backup', backup: '', name: null })
+  config.value?.folders.push({
+    enabled: true,
+    input: '',
+    output: '',
+    original: 'backup',
+    backup: '',
+    name: null,
+    arrival: 'mtime',
+  })
 }
 
 function removeFolder(f: Folder) {
@@ -21,7 +29,8 @@ function removeFolder(f: Folder) {
     <p class="muted">
       New PDFs in an input folder get a text layer and are written to the output folder. Use full paths such as
       /volume1/documents/incoming. Output and backup folders may contain $YYYY, $YY, $MM and $DD, which are replaced by
-      the date the file arrived, e.g. /volume1/documents/$YYYY-$MM.
+      the date the file arrived, e.g. /volume1/documents/$YYYY-$MM. Some scanners record the scan time only as the
+      file's modification time, others in the PDF or its file name; choose per folder.
     </p>
     <p class="muted">
       For the date written in the document instead, use $DOC_YYYY, $DOC_YY, $DOC_MM and $DOC_DD; they fall back to the
@@ -48,6 +57,12 @@ function removeFolder(f: Folder) {
         placeholder="Same as the original"
         @input="f.name = ($event.target as HTMLInputElement).value || null"
       />
+      <label :for="`arrival-${i}`">Arrival time</label>
+      <select :id="`arrival-${i}`" v-model="f.arrival" class="arrival">
+        <option value="mtime">When the file was last modified</option>
+        <option value="created">PDF creation date, else when last modified</option>
+        <option value="filename">Date and time in the file name, else when last modified</option>
+      </select>
       <label :for="`orig-${i}`">Original</label>
       <div class="original">
         <select :id="`orig-${i}`" v-model="f.original">
@@ -85,6 +100,10 @@ function removeFolder(f: Folder) {
   align-items: center;
   padding: 12px 0;
   border-bottom: 1px solid var(--line);
+}
+
+.arrival {
+  justify-self: start;
 }
 
 .original {

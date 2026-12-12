@@ -57,6 +57,8 @@ pub struct Details {
     pub retried: Option<bool>,
     /// The date found in the document, if any.
     pub document_date: Option<crate::dates::Found>,
+    /// The arrival time used for placeholders and where it came from.
+    pub arrival: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

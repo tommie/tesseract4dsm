@@ -1,3 +1,4 @@
+mod arrival;
 mod cgi;
 mod config;
 mod daemon;

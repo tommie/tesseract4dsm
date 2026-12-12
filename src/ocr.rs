@@ -196,6 +196,9 @@ pub struct DocReport {
     /// Set if the file had been OCR'd by us before.
     #[serde(default)]
     pub previous_ocr: Option<PreviousOcr>,
+    /// The PDF's creation date, for `arrival::Source::Created`.
+    #[serde(skip)]
+    pub pdf_created: Option<std::time::SystemTime>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -230,8 +233,23 @@ pub fn process(
     opts: Options,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<(Vec<u8>, DocReport)> {
-    let started = Instant::now();
     let doc = Document::load_mem(&pdf::normalize_for_parse(input)).context("parsing PDF")?;
+    let pdf_created = crate::arrival::pdf_creation(&doc);
+    let (out, mut report) = process_doc(pool, input, doc, workdir, opts, progress)?;
+    report.pdf_created = pdf_created;
+    Ok((out, report))
+}
+
+/// `process` for a parsed document.
+fn process_doc(
+    pool: &Pool,
+    input: &[u8],
+    doc: Document,
+    workdir: &Path,
+    opts: Options,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<(Vec<u8>, DocReport)> {
+    let started = Instant::now();
     let Some(previous) = Stamp::from_doc(&doc) else {
         return process_revision(pool, input, doc, workdir, opts, progress);
     };
@@ -266,6 +284,7 @@ pub fn process(
             pages,
             seconds: started.elapsed().as_secs_f64(),
             previous_ocr: Some(PreviousOcr { settings: previous.describe(), action: "kept, same settings".into() }),
+            pdf_created: None,
         };
         return Ok((input.to_vec(), report));
     }
@@ -343,7 +362,12 @@ fn process_revision(
     if image_pages.is_empty() {
         return Ok((
             input.to_vec(),
-            DocReport { pages: reports, seconds: started.elapsed().as_secs_f64(), previous_ocr: None },
+            DocReport {
+                pages: reports,
+                seconds: started.elapsed().as_secs_f64(),
+                previous_ocr: None,
+                pdf_created: None,
+            },
         ));
     }
 
@@ -397,5 +421,8 @@ fn process_revision(
     }
 
     let out = pdf::graft(input.to_vec(), doc, &ocr_pages, &pool.stamp(input.len()))?;
-    Ok((out, DocReport { pages: reports, seconds: started.elapsed().as_secs_f64(), previous_ocr: None }))
+    Ok((
+        out,
+        DocReport { pages: reports, seconds: started.elapsed().as_secs_f64(), previous_ocr: None, pdf_created: None },
+    ))
 }

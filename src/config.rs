@@ -27,6 +27,8 @@ pub struct Folder {
     pub backup: Option<PathBuf>,
     /// Output file name template; None keeps the original name.
     pub name: Option<String>,
+    /// Where the arrival time ($YYYY, $TIME, ...) comes from.
+    pub arrival: crate::arrival::Source,
 }
 
 impl Default for Folder {
@@ -38,6 +40,7 @@ impl Default for Folder {
             original: Original::Backup,
             backup: None,
             name: None,
+            arrival: crate::arrival::Source::Mtime,
         }
     }
 }
