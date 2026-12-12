@@ -5,6 +5,7 @@
 //! thread, while 2-4 threads give near-linear throughput gains.
 
 use std::collections::BTreeMap;
+use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -43,6 +44,8 @@ struct Task {
 
 struct PageOutcome {
     index: usize,
+    /// Why the page's image couldn't be decoded; the page is then kept as-is.
+    skipped: Option<String>,
     rotate_cw: Option<u32>,
     mean_conf: i32,
     text: String,
@@ -136,7 +139,29 @@ fn worker(cfg: EngineConfig, rx: Arc<Mutex<Receiver<Task>>>, ready: Sender<Resul
         if task.cancelled.load(Ordering::Relaxed) {
             continue;
         }
-        let result = run_task(&mut engine, &cfg, &task);
+        // A panic (e.g. in an image decoder on hostile input) would end this
+        // thread and shrink the pool for good; turn it into a page error and
+        // start over with a fresh engine, whose state may be inconsistent.
+        let result = match std::panic::catch_unwind(AssertUnwindSafe(|| run_task(&mut engine, &cfg, &task))) {
+            Ok(r) => r,
+            Err(panic) => {
+                let msg = panic
+                    .downcast_ref::<&str>()
+                    .map(|s| s.to_string())
+                    .or_else(|| panic.downcast_ref::<String>().cloned())
+                    .unwrap_or_default();
+                log::error!("page {}: OCR worker panicked: {msg}", task.page);
+                match Engine::new(&cfg.tessdata, &cfg.languages, cfg.detect_orientation) {
+                    Ok(e) => engine = e,
+                    Err(e) => {
+                        log::error!("cannot restart OCR worker: {e:#}");
+                        let _ = task.reply.send(Err(anyhow!("page {}: OCR worker crashed", task.page)));
+                        return;
+                    }
+                }
+                Err(anyhow!("page {}: OCR worker crashed: {msg}", task.page))
+            }
+        };
         let _ = task.reply.send(result);
     }
 }
@@ -144,7 +169,23 @@ fn worker(cfg: EngineConfig, rx: Arc<Mutex<Receiver<Task>>>, ready: Sender<Resul
 fn run_task(engine: &mut Engine, cfg: &EngineConfig, task: &Task) -> Result<PageOutcome> {
     let page = task.page;
     let started = Instant::now();
-    let img = task.image.decode().with_context(|| format!("page {page}: decoding image"))?;
+    // An image we can't decode is like an unsupported one: keep the page
+    // without OCR rather than failing the whole document.
+    let img = match task.image.decode() {
+        Ok(img) => img,
+        Err(e) => {
+            let why = format!("unsupported image: {e:#}");
+            log::warn!("page {page}: {why}");
+            return Ok(PageOutcome {
+                index: task.index,
+                skipped: Some(why),
+                rotate_cw: None,
+                mean_conf: 0,
+                text: String::new(),
+                languages: BTreeMap::new(),
+            });
+        }
+    };
     let decoded = started.elapsed();
     let mut renderer = PdfRenderer::new(&task.outputbase, &cfg.tessdata)?;
     let r = engine.recognize(&img, task.dpi, &mut renderer).with_context(|| format!("page {page}"))?;
@@ -164,12 +205,16 @@ fn run_task(engine: &mut Engine, cfg: &EngineConfig, task: &Task) -> Result<Page
     );
     Ok(PageOutcome {
         index: task.index,
+        skipped: None,
         rotate_cw: r.rotate,
         mean_conf: r.mean_conf,
         text: r.text,
         languages: r.languages,
     })
 }
+
+/// Documents with more pages are refused, to bound work and memory per file.
+const MAX_PAGES: usize = 2000;
 
 /// Per-page result, for logs and the status UI.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -308,8 +353,9 @@ fn process_doc(
 /// digital pages, or our own earlier OCR), so the document date can be found
 /// for those too. Best effort: lopdf can't decode every font encoding.
 fn fill_existing_text(doc: &Document, pages: &mut [PageReport]) {
+    let ids = doc.get_pages();
     for p in pages.iter_mut().filter(|p| p.skipped.is_some() && p.text.is_empty()) {
-        let Some(&page_id) = doc.get_pages().get(&p.page) else { continue };
+        let Some(&page_id) = ids.get(&p.page) else { continue };
         match pdf::page_text(doc, page_id) {
             Ok(t) => p.text = t,
             Err(e) => log::debug!("page {}: cannot extract existing text: {e}", p.page),
@@ -336,11 +382,20 @@ fn process_revision(
 ) -> Result<(Vec<u8>, DocReport)> {
     let started = Instant::now();
     if doc.is_encrypted() {
-        // Writing an update would need re-encryption, and lopdf refuses.
-        bail!("encrypted PDFs are not supported");
+        // lopdf opens files encrypted with an empty user password (and
+        // re-encrypts our update); this is the password-protected case.
+        bail!("password-protected PDFs are not supported");
+    }
+    if doc.xref_recovery == Some(lopdf::xref::XrefRecovery::Reconstructed) {
+        // lopdf had to rebuild the cross-reference table by scanning; an
+        // incremental update can't link to the original's (broken) table.
+        bail!("the PDF's cross-reference table is damaged; repair the file (e.g. by printing to PDF) and retry");
     }
 
     let pages = doc.get_pages();
+    if pages.len() > MAX_PAGES {
+        bail!("more than {MAX_PAGES} pages; split the document");
+    }
     let mut reports: Vec<PageReport> = Vec::with_capacity(pages.len());
     let mut image_pages: Vec<(u32, ImagePage)> = Vec::new();
     for (&num, &page_id) in &pages {
@@ -402,25 +457,42 @@ fn process_revision(
     let mut outcomes: Vec<Option<PageOutcome>> = (0..geometry.len()).map(|_| None).collect();
     let total = outcomes.len();
     progress(0, total);
+    let mut first_error = None;
     for (done, r) in reply_rx.iter().enumerate() {
-        // Fail the whole document on a page error: a partially OCR'd output
-        // would silently be missing text from the index.
-        let o = r.inspect_err(|_| cancelled.store(true, Ordering::Relaxed))?;
-        let idx = o.index;
-        outcomes[idx] = Some(o);
+        match r {
+            Ok(o) => {
+                let idx = o.index;
+                outcomes[idx] = Some(o);
+            }
+            // Fail the whole document on an OCR error: a partially OCR'd
+            // output would silently be missing text from the index. Keep
+            // receiving until in-flight pages finish, so none of them still
+            // writes into the job's work folder after we return.
+            Err(e) => {
+                cancelled.store(true, Ordering::Relaxed);
+                first_error.get_or_insert(e);
+            }
+        }
         progress(done + 1, total);
+    }
+    if let Some(e) = first_error {
+        return Err(e);
     }
 
     // Merge the single-page text PDFs into the original.
     let mut ocr_pages = Vec::new();
     for (index, ((num, page_id, ctm), outcome)) in geometry.iter().zip(outcomes).enumerate() {
         let outcome = outcome.ok_or_else(|| anyhow!("page {num}: OCR worker died"))?;
+        let report = reports.iter_mut().find(|r| r.page == *num).expect("report for page");
+        if let Some(why) = outcome.skipped {
+            report.skipped = Some(why);
+            continue;
+        }
         let path = workdir.join(format!("page-{index}.pdf"));
         let text_doc = Document::load(&path).with_context(|| format!("page {num}: reading Tesseract output"))?;
 
         let current = pdf::current_rotation(&doc, *page_id);
         let rotate = outcome.rotate_cw.map(|cw| pdf::page_rotation(ctm, cw)).filter(|&r| r != current);
-        let report = reports.iter_mut().find(|r| r.page == *num).expect("report for page");
         report.confidence = Some(outcome.mean_conf);
         report.chars = Some(outcome.text.trim().chars().count());
         report.text = outcome.text;
@@ -429,6 +501,19 @@ fn process_revision(
         ocr_pages.push(OcrPage { page_id: *page_id, ctm: *ctm, text_doc, rotate });
     }
 
+    fill_existing_text(&doc, &mut reports);
+    if ocr_pages.is_empty() {
+        // Every image page turned out undecodable: nothing to add.
+        return Ok((
+            input.to_vec(),
+            DocReport {
+                pages: reports,
+                seconds: started.elapsed().as_secs_f64(),
+                previous_ocr: None,
+                pdf_created: None,
+            },
+        ));
+    }
     let out = pdf::graft(input.to_vec(), doc, &ocr_pages, &pool.stamp(input.len()))?;
     Ok((
         out,

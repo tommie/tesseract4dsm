@@ -191,6 +191,10 @@ pub fn normalize_for_parse(bytes: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Decompressed content allowed per page (or form), against decompression
+/// bombs; a scanned page's content is a few hundred bytes.
+const MAX_CONTENT: usize = 32 * 1024 * 1024;
+
 /// The page's concatenated, decompressed content streams.
 ///
 /// Unlike `Document::get_page_content`, this fails if a stream can't be
@@ -199,7 +203,8 @@ fn page_content(doc: &Document, page_id: ObjectId) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     for id in doc.get_page_contents(page_id) {
         let stream = doc.get_object(id)?.as_stream()?;
-        out.extend(stream.decompressed_content()?);
+        let left = MAX_CONTENT.saturating_sub(out.len());
+        out.extend(stream.decompressed_content_with_limit(left).context("page content too large")?);
         // Streams are concatenated as if separated by whitespace.
         out.push(b'\n');
     }
@@ -211,16 +216,25 @@ fn page_content(doc: &Document, page_id: ObjectId) -> Result<Vec<u8>> {
 /// `Document::extract_text` joins all text runs without separators, which
 /// merges e.g. "Beleg 0099184" and "01.04.2025" into "009918401.04.2025".
 /// Here every text positioning operator ends a word, and every text object a
-/// line, roughly like pdftotext. Form XObjects (and so our own OCR layer
-/// when grafted) are not followed; callers OCR those pages instead.
+/// line, roughly like pdftotext. Form XObjects drawn by the page are
+/// followed one level, which covers our own OCR layer.
 pub fn page_text(doc: &Document, page_id: ObjectId) -> Result<String> {
-    let encodings: BTreeMap<Vec<u8>, lopdf::Encoding> = doc
+    let fonts: Fonts = doc
         .get_page_fonts(page_id)?
         .into_iter()
         .filter_map(|(name, font)| font.get_font_encoding(doc).ok().map(|e| (name, e)))
         .collect();
-    let content = Content::decode(&page_content(doc, page_id)?)?;
     let mut out = String::new();
+    show_text(doc, &page_content(doc, page_id)?, &fonts, Some(page_id), &mut out)?;
+    Ok(out)
+}
+
+type Fonts<'a> = BTreeMap<Vec<u8>, lopdf::Encoding<'a>>;
+
+/// Appends the text shown by `content` to `out`. With `page`, Form XObjects
+/// from the page's resources are followed (once: forms' own forms are not).
+fn show_text(doc: &Document, content: &[u8], fonts: &Fonts, page: Option<ObjectId>, out: &mut String) -> Result<()> {
+    let content = Content::decode(content)?;
     let brk = |out: &mut String, c: char| {
         if !out.is_empty() && !out.ends_with(char::is_whitespace) {
             out.push(c);
@@ -236,42 +250,70 @@ pub fn page_text(doc: &Document, page_id: ObjectId) -> Result<String> {
             }
         };
         match op.operator.as_str() {
-            "Tf" => encoding = op.operands.first().and_then(|o| o.as_name().ok()).and_then(|n| encodings.get(n)),
-            "Tj" => op.operands.iter().for_each(|o| show(&mut out, o, encoding)),
+            "Tf" => encoding = op.operands.first().and_then(|o| o.as_name().ok()).and_then(|n| fonts.get(n)),
+            "Tj" => op.operands.iter().for_each(|o| show(out, o, encoding)),
             "'" | "\"" => {
-                brk(&mut out, '\n');
+                brk(out, '\n');
                 if let Some(o) = op.operands.last() {
-                    show(&mut out, o, encoding);
+                    show(out, o, encoding);
                 }
             }
             "TJ" => {
                 for el in op.operands.iter().filter_map(|o| o.as_array().ok()).flatten() {
                     match el.as_float() {
                         // A large negative adjustment is a gap between words.
-                        Ok(n) if n < -200.0 => brk(&mut out, ' '),
+                        Ok(n) if n < -200.0 => brk(out, ' '),
                         Ok(_) => {}
-                        Err(_) => show(&mut out, el, encoding),
+                        Err(_) => show(out, el, encoding),
                     }
                 }
             }
-            // Vertical moves start a new line, so line-based heuristics (a
-            // letter's "Place, date" heading) work when a whole page is one
-            // text object.
+            // Vertical moves start a new line, keeping a label and the date
+            // after it together even when a whole page is one text object.
             "Td" | "TD" => {
                 let ty = op.operands.get(1).and_then(|o| o.as_float().ok()).unwrap_or(0.0);
-                brk(&mut out, if ty.abs() > 0.01 { '\n' } else { ' ' });
+                brk(out, if ty.abs() > 0.01 { '\n' } else { ' ' });
             }
             "Tm" => {
                 let y = op.operands.get(5).and_then(|o| o.as_float().ok());
                 let moved = y.zip(line_y).is_none_or(|(y, prev)| (y - prev).abs() > 0.5);
                 line_y = y;
-                brk(&mut out, if moved { '\n' } else { ' ' });
+                brk(out, if moved { '\n' } else { ' ' });
             }
-            "T*" | "ET" => brk(&mut out, '\n'),
+            "T*" | "ET" => brk(out, '\n'),
+            "Do" => {
+                let (Some(page_id), Some(name)) = (page, op.operands.first().and_then(|o| o.as_name().ok())) else {
+                    continue;
+                };
+                let Ok(form) = find_xobject(doc, page_id, name) else { continue };
+                if form.dict.get(b"Subtype").and_then(Object::as_name).ok() != Some(b"Form") {
+                    continue;
+                }
+                let form_fonts: Fonts = form
+                    .dict
+                    .get(b"Resources")
+                    .and_then(|r| doc.dereference(r))
+                    .and_then(|(_, r)| r.as_dict())
+                    .and_then(|r| r.get(b"Font"))
+                    .and_then(|f| doc.dereference(f))
+                    .and_then(|(_, f)| f.as_dict())
+                    .map(|fonts| {
+                        fonts
+                            .iter()
+                            .filter_map(|(name, font)| {
+                                let font = doc.dereference(font).ok()?.1.as_dict().ok()?;
+                                Some((name.clone(), font.get_font_encoding(doc).ok()?))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                brk(out, '\n');
+                show_text(doc, &form.decompressed_content_with_limit(MAX_CONTENT)?, &form_fonts, None, out)?;
+            }
             _ => {}
         }
     }
-    Ok(out)
+    Ok(())
 }
 
 /// Looks up an XObject by name in the page's resources (including inherited).
@@ -582,6 +624,26 @@ mod tests {
         let resources = doc.get_dictionary_mut(page).unwrap().get_mut(b"Resources").unwrap().as_dict_mut().unwrap();
         resources.set("Font", dictionary! { "F1" => font });
         assert_eq!(page_text(&doc, page).unwrap(), "A\nB\nC D\n");
+    }
+
+    #[test]
+    fn page_text_follows_forms() {
+        use lopdf::dictionary;
+        let (mut doc, page) = doc_with_content(b"q /Im0 Do Q /Fm0 Do");
+        let font = doc.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica", "Encoding" => "WinAnsiEncoding",
+        });
+        let form = doc.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Form",
+                "BBox" => vec![0.into(), 0.into(), 10.into(), 10.into()],
+                "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+            },
+            b"BT /F1 12 Tf 3 Tr (Datum 2025-01-02) Tj ET".to_vec(),
+        ));
+        let resources = doc.get_dictionary_mut(page).unwrap().get_mut(b"Resources").unwrap().as_dict_mut().unwrap();
+        resources.get_mut(b"XObject").unwrap().as_dict_mut().unwrap().set("Fm0", form);
+        assert_eq!(page_text(&doc, page).unwrap(), "Datum 2025-01-02\n");
     }
 
     #[test]

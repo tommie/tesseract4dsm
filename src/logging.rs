@@ -105,14 +105,19 @@ pub fn take_capture() -> String {
     LOGGER.capture.lock().unwrap().take().unwrap_or_default()
 }
 
+fn is_ours(m: &Metadata) -> bool {
+    m.target().starts_with(env!("CARGO_CRATE_NAME"))
+}
+
 fn level_value(l: Level) -> usize {
     l.to_level_filter() as usize
 }
 
 impl Log for Logger {
     fn enabled(&self, m: &Metadata) -> bool {
-        // Our own crate only; dependencies' debug output isn't useful here.
-        m.target().starts_with(env!("CARGO_CRATE_NAME")) || m.level() <= Level::Warn
+        // Our own crate, and dependencies' warnings and errors (their debug
+        // output isn't useful here).
+        is_ours(m) || m.level() <= Level::Warn
     }
 
     fn log(&self, r: &Record) {
@@ -123,7 +128,10 @@ impl Log for Logger {
         // characters so they can't forge lines in the log view.
         let msg = escape_controls(&r.args().to_string());
         let line = format!("{} {:<5} {msg}\n", timestamp(), r.level());
-        if level_value(r.level()) <= self.stderr_level.load(Ordering::Relaxed) {
+        // Dependencies' messages go to the job's log only: lopdf reports
+        // recovered oddities (e.g. in the glyphless font's ToUnicode map of
+        // every OCR layer) as errors, which would alarm in the package log.
+        if is_ours(r.metadata()) && level_value(r.level()) <= self.stderr_level.load(Ordering::Relaxed) {
             match self.file.lock().unwrap().as_mut() {
                 Some(f) => f.write(line.as_bytes()),
                 None => {

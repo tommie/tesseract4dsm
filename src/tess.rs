@@ -144,6 +144,9 @@ pub struct PageResult {
 impl Engine {
     pub fn new(tessdata: &Path, languages: &str, detect_orientation: bool) -> Result<Self> {
         let api = unsafe { TessBaseAPICreate() };
+        if api.is_null() {
+            bail!("cannot create a Tesseract instance");
+        }
         let mut engine = Engine { api, osd: None };
         let datapath = cpath(tessdata)?;
         let lang = CString::new(languages)?;
@@ -157,6 +160,9 @@ impl Engine {
 
         if detect_orientation {
             let osd = unsafe { TessBaseAPICreate() };
+            if osd.is_null() {
+                bail!("cannot create a Tesseract instance");
+            }
             engine.osd = Some(osd);
             let lang = CString::new("osd")?;
             if unsafe { TessBaseAPIInit3(osd, datapath.as_ptr(), lang.as_ptr()) } != 0 {
@@ -180,6 +186,11 @@ impl Engine {
     }
 
     fn set_image(api: *mut TessBaseAPI, img: &Image, dpi: u32) {
+        // Tesseract reads width * height * bytes_per_pixel bytes.
+        assert!(
+            img.data.len() >= img.width as usize * img.height as usize * img.bytes_per_pixel as usize,
+            "image buffer too small"
+        );
         unsafe {
             TessBaseAPISetImage(
                 api,
