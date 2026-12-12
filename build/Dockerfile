@@ -6,7 +6,7 @@
 #
 # musl + static linking avoids depending on DSM's glibc (2.26 on DSM 7.1).
 
-FROM alpine:3.22 AS base
+FROM alpine:3.25 AS base
 
 RUN apk add --no-cache build-base cmake ninja git curl pkgconf linux-headers zlib-dev zlib-static libpng-dev libpng-static
 
