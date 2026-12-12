@@ -19,7 +19,7 @@ step cargo test
 ./build/cargo.sh test --release --quiet
 
 step shellcheck
-shellcheck build/*.sh .githooks/* build/spk/bin/* build/spk/sss/* build/spk/scripts/* build/spk/ui/api.cgi
+shellcheck build/*.sh tools/pin-models tools/set-version .githooks/* build/spk/bin/* build/spk/sss/* build/spk/scripts/* build/spk/ui/api.cgi
 
 cd ui-src
 [ -d node_modules ] || npm ci --no-fund --no-audit --silent

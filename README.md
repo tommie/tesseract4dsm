@@ -5,6 +5,42 @@ dropped into watched folders, so DSM's Universal Search can index them. It
 does what [ocrmypdf](https://github.com/ocrmypdf/OCRmyPDF) does in its default
 mode, as a single static binary without Docker or Python.
 
+## Installing
+
+Needs DSM 7.0 or later on an Intel or AMD (x86-64) DiskStation; ARM models
+aren't supported yet.
+
+1. Download `tesseract4dsm_x86_64-v1_<version>-1.spk` from the
+   [releases](https://github.com/tommie/tesseract4dsm/releases).
+2. In Package Center, choose Manual Install and the file. DSM warns that the
+   package is from a third-party developer: DSM 7 trusts only packages
+   Synology distributes, and has no way to verify other publishers'
+   signatures. To check the file yourself, compare it with the release's
+   `SHA256SUMS`, or verify that this repository's release workflow built it:
+   `gh attestation verify <file>.spk -R tommie/tesseract4dsm`.
+3. Give the user `tesseract4dsm` read/write permission on the shared folders
+   it should use (Control Panel › Shared Folder › Edit › Permissions ›
+   System internal user).
+4. Open Tesseract OCR from the main menu, create a folder under Folders, and
+   drop a scanned PDF into its input folder.
+
+## Using it
+
+![The Folders tab](docs/folders.png)
+
+- **Folders** pairs input folders with output folders. Scans arriving in an
+  input folder are OCR'd and written to its output folder, optionally under
+  a name and in subfolders made from the scan's or the document's date; the
+  original is moved to a backup folder or deleted.
+- **Settings** chooses the languages your documents use (each extra language
+  makes OCR slower), the labels that precede a document's date, the model
+  set, and how many pages are processed at once.
+- **Status** shows the file being processed, the files waiting, and the
+  history, with each run's log; failed files can be retried. **Log** shows
+  the package's log.
+
+![The Settings tab](docs/settings.png)
+
 ## Behaviour
 
 - Each configured input folder is watched with inotify, plus a periodic
@@ -96,10 +132,35 @@ last use, refreshed daily while in use).
 Needs Docker, Node.js and curl.
 
 ```sh
-./build/spk.sh             # -> dist/tesseract4dsm-<version>-<build>.spk
+BUILD=1 ./build/spk.sh     # -> dist/tesseract4dsm_x86_64-v1_<version>-<build>.spk
 ```
 
-`LANGS="osd eng swe"` selects bundled languages (`tessdata_fast` models).
+The name carries the x86-64 ISA level: v1 is the baseline every x86-64 CPU
+runs. The package also contains the third-party notices
+(`build/notices.sh`, shown under Settings › About).
+
+The offered languages are those in `build/models.lock`, which pins each
+model repository's commit and every model file's SHA-256; the build and the
+daemon refuse files that don't match. `tools/pin-models [languages ...]`
+moves the pins to the newest commits, or changes the languages.
+
+## Releasing
+
+Releases are made by the Release workflow (Actions › Release › Run
+workflow), from main, after testing the CI-built package (the `spk`
+artifact of a CI run) on a DiskStation:
+
+- The version is `X.Y.Z`, or `+0.1.0` etc. relative to the latest release.
+  The Unreleased section of `CHANGELOG.md` becomes the version's, and the
+  crate's version is set (`tools/set-version`); both are committed, tagged
+  and pushed.
+- The package, `SHA256SUMS` and a build provenance attestation are attached
+  to a GitHub release, with the version's section as the notes.
+- Without a version, the newest version in `CHANGELOG.md` is built and
+  released again, e.g. after a failed build.
+
+Note changes under Unreleased in `CHANGELOG.md` as they are made
+([Keep a Changelog](https://keepachangelog.com/en/1.0.0/)).
 
 ## Development
 
@@ -122,16 +183,13 @@ target-musl/release/tesseract4dsm ocr --tessdata DIR --lang swe+eng in.pdf out.p
 
 ## TODO
 
-- Pin model downloads to a repository commit and check SHA-256 sums
-  (Tesseract parses them in C++); today they come over HTTPS from `main`.
 - Files arriving while a long file is processed are only noticed after it.
+- Packages for ARM64 DiskStations (aarch64 musl builds), and possibly an
+  x86-64-v3 (AVX2) package if measurements show a gain worth a second
+  package; Tesseract already picks AVX2/FMA code at runtime.
 
-- Ship third-party license notices (Tesseract and Leptonica, zlib, libpng,
-  and the Rust crates) in the package.
+## License
 
-## Installing
-
-Install the SPK through Package Center (Manual Install). Then give the user
-`tesseract4dsm` read/write permission on the shared folders you want it to
-use (Control Panel › Shared Folder › Edit › Permissions › System internal
-user), and configure folders in the app.
+Apache License 2.0, see [LICENSE](LICENSE). The package includes
+third-party software under their own licenses, listed in the package's
+`licenses.txt` (Settings › About).

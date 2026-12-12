@@ -179,12 +179,27 @@ const available = computed(() =>
       <DurationInput id="rescan" v-model="config.rescan_seconds" label="Rescan folders every" />
     </div>
 
+    <!-- The licenses are served next to this page; Apache-2.0 asks that
+         recipients get a copy, and the bundled software's notices. -->
+    <h2>About</h2>
+    <p class="about">
+      Tesseract OCR for DSM{{ state ? ` ${state.version}` : '' }}, under the
+      <a href="LICENSE.txt" target="_blank" rel="noopener">Apache License 2.0</a>.
+      <a href="licenses.txt" target="_blank" rel="noopener">Third-party licenses</a> ·
+      <a href="https://github.com/tommie/tesseract4dsm" target="_blank" rel="noopener">Source code</a> ·
+      <a href="https://github.com/tommie/tesseract4dsm/issues" target="_blank" rel="noopener">Report a problem</a>
+    </p>
+
     <SaveBar />
   </form>
   <p v-else-if="error" class="error">{{ error }}</p>
 </template>
 
 <style scoped>
+.about a {
+  color: var(--accent);
+}
+
 .tags {
   display: grid;
   grid-template-columns: max-content 1fr;

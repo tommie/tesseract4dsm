@@ -1,0 +1,22 @@
+# Changelog
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+- A DSM 7 package (x86-64, DSM 7.0 or later) adding an invisible OCR text layer to scanned PDFs in watched folders, so Universal Search finds their text. Each output is the original file byte for byte plus an incremental update with the text, so page images are never re-encoded. It runs Tesseract 5.5 as one static binary, without Docker or Python, also on CPUs without SSE4 or AVX, e.g. the Atom in the DS1513+.
+- Folders: each input folder has an output folder, whose path can contain the arrival date (`$YYYY`, `$MM`, …) or the document's date (`$DOC_YYYY`, …), an optional file name template (`$NAME`, `$TIME` and the dates), where the arrival time comes from (the file's modification time, the PDF's creation date, or a date in its name), and whether the original is moved to a backup folder or deleted. Files that can't be processed go to `failed/` in the input folder.
+- The document date is the date after a label such as "Invoice date", per language, with built-in labels for the bundled languages; dates after labels of other dates, such as "Due date", are never used.
+- Only pages that are a single scanned image are OCR'd; other pages are kept as they are. Page orientation (`/Rotate`) is adjusted when Tesseract is confident.
+- Outputs record the OCR settings. An output put back into an input folder is kept if the settings are the same, and otherwise OCR'd again from the original it contains.
+- Settings: languages (Danish, Dutch, English, Finnish, French, German, Italian, Norwegian, Spanish, Swedish), the model set (Fast, bundled; Standard and Best, downloaded on demand and deleted after 400 days unused), page orientation, parallelism and timing.
+- Status: the file being processed and its progress, the waiting files, and the processed files' history, with each run's log, retrying failed files, paging and clearing. The Log tab shows the package's log.
+- OCR runs at a low CPU and disk priority, so file sharing and DSM stay responsive.
+
+### Security
+- The UI's API requires an administrator's DSM session and its CSRF token.
+- Files in watched folders are never followed through symbolic links, and folders that resolve through one are refused, since other users can write to shared folders. Input files are limited to 512 MB, and decoding hostile PDFs is bounded in memory.
+- Model downloads are pinned to commits of the tesseract-ocr repositories and checked against SHA-256 sums.

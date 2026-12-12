@@ -54,4 +54,9 @@ ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH \
 RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain ${RUST_VERSION} \
       --default-host x86_64-unknown-linux-musl --component rustfmt,clippy \
  && rustc --version
+# Lists the crates' licenses for the package's notices (build/notices.sh).
+ARG CARGO_ABOUT_VERSION=0.9.3
+# Its binary needs the "cli" feature; without it, install succeeds empty.
+RUN cargo install --locked --root /opt/cargo --features cli cargo-about@${CARGO_ABOUT_VERSION} \
+ && find /opt/cargo/registry -depth -delete
 WORKDIR /src/app

@@ -4,7 +4,12 @@
 //! on CPUs without SIMD). The more accurate sets are downloaded on demand,
 //! per selected language, from the official tesseract-ocr repositories.
 //! Until a download completes, OCR uses the bundled fast models.
+//!
+//! Downloads come from the repository commits pinned in build/models.lock
+//! (written by tools/pin-models) and must match its SHA-256 sums, since
+//! Tesseract parses these files in C++.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver};
@@ -13,6 +18,49 @@ use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+const LOCK: &str = include_str!("../build/models.lock");
+
+/// Where a model file comes from: its repository's pinned commit, and the
+/// file's SHA-256 (hex).
+#[derive(Debug, PartialEq, Eq)]
+struct Pin {
+    commit: &'static str,
+    sha256: &'static str,
+}
+
+fn pin(set: ModelSet, lang: &str) -> Result<Pin> {
+    let file = format!("{}/{lang}.traineddata", set.repo());
+    let (mut commit, mut sha256) = (None, None);
+    for line in LOCK.lines() {
+        let mut words = line.split_whitespace();
+        match (words.next(), words.next(), words.next()) {
+            (Some("commit"), Some(repo), Some(c)) if repo == set.repo() => commit = Some(c),
+            (Some("sha256"), Some(f), Some(h)) if f == file => sha256 = Some(h),
+            _ => {}
+        }
+    }
+    match (commit, sha256) {
+        (Some(commit), Some(sha256)) => Ok(Pin { commit, sha256 }),
+        _ => bail!("{file} is not among the known models (build/models.lock)"),
+    }
+}
+
+/// The SHA-256 of a file, in hex, read in chunks to keep memory use low.
+fn sha256_file(path: &Path) -> Result<String> {
+    let mut f = std::fs::File::open(path).with_context(|| format!("opening {}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buf = vec![0; 1 << 16];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Ok(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -152,15 +200,14 @@ pub fn download(set: ModelSet, languages: &str, bundled: &Path, downloads: &Path
 }
 
 fn fetch(set: ModelSet, lang: &str, dir: &Path) -> Result<()> {
-    let url = format!("https://github.com/tesseract-ocr/{}/raw/main/{lang}.traineddata", set.repo());
+    let pin = pin(set, lang)?;
+    let url = format!("https://github.com/tesseract-ocr/{}/raw/{}/{lang}.traineddata", set.repo(), pin.commit);
     let target = dir.join(format!("{lang}.traineddata"));
     let part = dir.join(format!("{lang}.traineddata.part"));
     log::info!("downloading {url}");
     // DSM ships curl with its CA store, which keeps TLS out of our binary.
     let out = Command::new("curl")
         // HTTPS only, also after redirects (GitHub redirects to its CDN).
-        // TODO: Pin a repository commit and check SHA-256 sums, since
-        // Tesseract parses these files in C++.
         .args(["--silent", "--show-error", "--fail", "--location", "--proto", "=https", "--proto-redir", "=https"])
         .args(["--max-time", "1800", "--output"])
         .arg(&part)
@@ -171,12 +218,12 @@ fn fetch(set: ModelSet, lang: &str, dir: &Path) -> Result<()> {
         let _ = std::fs::remove_file(&part);
         bail!("downloading {url}: {}", String::from_utf8_lossy(&out.stderr).trim());
     }
-    // Model files are megabytes; anything tiny is an error page.
-    let size = std::fs::metadata(&part)?.len();
-    if size < 100_000 {
+    let sum = sha256_file(&part)?;
+    if sum != pin.sha256 {
         let _ = std::fs::remove_file(&part);
-        bail!("downloading {url}: got only {size} bytes");
+        bail!("downloading {url}: SHA-256 is {sum}, expected {}", pin.sha256);
     }
+    let size = std::fs::metadata(&part)?.len();
     std::fs::rename(&part, &target).with_context(|| format!("renaming to {}", target.display()))?;
     log::info!("downloaded {} ({} MB)", target.display(), size / 1_000_000);
     Ok(())
@@ -196,6 +243,27 @@ mod tests {
         std::fs::write(bundled.join("eng.traineddata"), b"").unwrap();
         assert_eq!(missing(&bundled, "eng+swe"), vec!["swe"]);
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn pins() {
+        // Every set has every offered language; osd only comes bundled.
+        let fast: Vec<_> = LOCK.lines().filter_map(|l| l.strip_prefix("sha256 tessdata_fast/")).collect();
+        assert!(fast.len() > 1);
+        for set in [ModelSet::Fast, ModelSet::Standard, ModelSet::Best] {
+            for lang in fast.iter().map(|l| l.split('.').next().unwrap()) {
+                let p = pin(set, lang);
+                assert_eq!(p.is_ok(), set == ModelSet::Fast || lang != "osd", "{set:?} {lang}");
+            }
+        }
+        let p = pin(ModelSet::Best, "eng").unwrap();
+        assert_eq!((p.commit.len(), p.sha256.len()), (40, 64));
+        assert!(pin(ModelSet::Best, "xyz").is_err());
+
+        let f = std::env::temp_dir().join(format!("t4d-sha-{}", std::process::id()));
+        std::fs::write(&f, b"abc").unwrap();
+        assert_eq!(sha256_file(&f).unwrap(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        let _ = std::fs::remove_file(&f);
     }
 
     #[test]

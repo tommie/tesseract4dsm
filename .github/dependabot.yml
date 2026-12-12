@@ -1,0 +1,11 @@
+# Bumps the pinned Actions and the build image's base image.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+  - package-ecosystem: docker
+    directory: /build
+    schedule:
+      interval: monthly
