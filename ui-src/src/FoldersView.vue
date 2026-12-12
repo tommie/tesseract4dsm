@@ -138,6 +138,11 @@ function removeFolder(f: Folder) {
   gap: 6px;
 }
 
+/* In the field column, the box aligns with the fields instead of hanging. */
+.folder .check {
+  margin-left: 0;
+}
+
 .folder-actions {
   display: flex;
   justify-content: space-between;

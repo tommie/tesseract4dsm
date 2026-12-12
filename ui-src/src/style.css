@@ -96,12 +96,28 @@ button.primary {
   color: #fff;
 }
 
-/* A checkbox or radio with its label, as DSM lays them out. */
+/* A checkbox or radio with its label, as DSM lays them out: the box hangs
+   in the margin, so its label lines up with field labels and text. */
 .check {
   display: flex;
   align-items: center;
   gap: 10px;
   min-height: 28px;
+  margin-left: calc(-1 * var(--check-indent));
+}
+
+/* Form sections are indented by a box and its gap, for the hanging boxes;
+   headings stay at the edge, like DSM's section titles. */
+:root {
+  --check-indent: 26px;
+}
+
+form {
+  padding-left: var(--check-indent);
+}
+
+form > h2 {
+  margin-left: calc(-1 * var(--check-indent));
 }
 
 /* Several checkboxes form one group, before the other fields. */
