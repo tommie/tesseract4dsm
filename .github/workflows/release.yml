@@ -92,8 +92,7 @@ jobs:
           tags: tesseract4dsm-rust
           load: true
           cache-from: type=gha,scope=build-image
-      # Build 1 of each version: DSM orders packages by version, then build.
-      - run: BUILD=1 ./build/spk.sh
+      - run: ./build/spk.sh
       - name: Checksums
         run: cd dist && sha256sum -- *.spk >SHA256SUMS
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2

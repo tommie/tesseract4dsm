@@ -18,7 +18,13 @@ cd "$here"
 lock=build/models.lock
 langs=$(sed -n 's|^sha256 tessdata_fast/\([^.]*\)\.traineddata .*|\1|p' "$lock")
 commit=$(sed -n 's/^commit tessdata_fast //p' "$lock")
-BUILD=${BUILD:-1}
+# The build number is the commit count, which only grows along main, so
+# DSM sees every build as newer than the ones before (it orders packages by
+# version, then build). A shallow clone would count wrong.
+if [ -z "${BUILD:-}" ]; then
+    [ "$(git rev-parse --is-shallow-repository)" = false ] || { echo "a full clone is needed for the build number" >&2; exit 1; }
+    BUILD=$(git rev-list --count HEAD)
+fi
 SERVICE=${SERVICE:-systemd}
 case "$SERVICE" in systemd | script) ;; *) echo "SERVICE must be systemd or script" >&2; exit 2 ;; esac
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)

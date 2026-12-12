@@ -12,7 +12,7 @@ mode, as a single static binary without Docker or Python.
 Needs DSM 7.0 or later on an Intel or AMD (x86-64) DiskStation; ARM models
 aren't supported yet.
 
-1. Download `tesseract4dsm_x86_64-v1_<version>-1.spk` from the
+1. Download `tesseract4dsm_x86_64-v1_<version>-<build>.spk` from the
    [releases](https://github.com/tommie/tesseract4dsm/releases).
 2. In Package Center, choose Manual Install and the file. DSM warns that the
    package is from a third-party developer: DSM 7 trusts only packages
@@ -134,11 +134,12 @@ last use, refreshed daily while in use).
 Needs Docker, Node.js and curl.
 
 ```sh
-BUILD=1 ./build/spk.sh     # -> dist/tesseract4dsm_x86_64-v1_<version>-<build>.spk
+./build/spk.sh             # -> dist/tesseract4dsm_x86_64-v1_<version>-<build>.spk
 ```
 
 The name carries the x86-64 ISA level: v1 is the baseline every x86-64 CPU
-runs. The package also contains the third-party notices
+runs. The build number is the number of commits, so each build of
+main is newer to DSM than the previous ones; `BUILD=n` overrides it. The package also contains the third-party notices
 (`build/notices.sh`, shown under Settings › About).
 
 The offered languages are those in `build/models.lock`, which pins each
