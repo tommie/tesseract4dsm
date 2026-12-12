@@ -158,7 +158,11 @@ fn fetch(set: ModelSet, lang: &str, dir: &Path) -> Result<()> {
     log::info!("downloading {url}");
     // DSM ships curl with its CA store, which keeps TLS out of our binary.
     let out = Command::new("curl")
-        .args(["--silent", "--show-error", "--fail", "--location", "--max-time", "1800", "--output"])
+        // HTTPS only, also after redirects (GitHub redirects to its CDN).
+        // TODO: Pin a repository commit and check SHA-256 sums, since
+        // Tesseract parses these files in C++.
+        .args(["--silent", "--show-error", "--fail", "--location", "--proto", "=https", "--proto-redir", "=https"])
+        .args(["--max-time", "1800", "--output"])
         .arg(&part)
         .arg(&url)
         .output()

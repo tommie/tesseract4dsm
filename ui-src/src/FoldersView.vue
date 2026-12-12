@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import type { Folder } from './api'
 import SaveBar from './SaveBar.vue'
 import { useConfig } from './useConfig'
@@ -13,12 +13,14 @@ async function browse(f: Folder, field: 'input' | 'output' | 'backup', title: st
   if (path) f[field] = keepPlaceholders(path, old)
 }
 
-const { config, error, save } = useConfig()
+const { config, error, save, loaded } = useConfig()
 
 // Like Control Panel › Shared Folder: a list with a toolbar, where the
 // selected row is expanded. Here it is edited in place, so there is no Edit
 // dialog; changes apply with the form's Apply button.
 const selected = ref<number | null>(null)
+// Indexes refer to the old list after Reset.
+watch(loaded, () => (selected.value = null))
 
 function toggle(i: number) {
   selected.value = selected.value === i ? null : i

@@ -104,6 +104,10 @@ const retry = () =>
       <dt>Earlier OCR</dt>
       <dd>{{ job.details.report.previous_ocr.settings }}; {{ job.details.report.previous_ocr.action }}</dd>
     </template>
+    <template v-if="job.details.warning">
+      <dt>Warning</dt>
+      <dd class="warn">{{ job.details.warning }}</dd>
+    </template>
     <template v-if="job.details.error">
       <dt>Error</dt>
       <dd class="error">{{ job.details.error }}</dd>
@@ -159,6 +163,10 @@ dt {
 
 dd {
   margin: 0;
+}
+
+.warn {
+  color: var(--warn);
 }
 
 .actions {

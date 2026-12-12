@@ -47,8 +47,6 @@ pub struct State {
     pub engine_error: Option<String>,
     /// Per input folder: None if watched, else why not.
     pub folders: Vec<FolderState>,
-    /// Files seen but not processed yet, oldest first.
-    pub pending: Vec<Pending>,
     /// The model set OCR currently uses (fast while others download).
     pub models_in_use: ModelSet,
     pub models_download: Option<Progress>,
@@ -86,6 +84,12 @@ struct Done {
 
 /// Size and mtime (ns since the epoch), identifying a file version.
 type Fingerprint = (u64, i64);
+
+/// Events that may mean a new file in an input folder. CREATE covers files
+/// linked into place (our own outputs and backups, when one folder's output
+/// is another's input), which raise neither CLOSE_WRITE nor MOVED_TO; files
+/// still being written are handled by waiting for them to settle.
+const FOLDER_EVENTS: WatchMask = WatchMask::CLOSE_WRITE.union(WatchMask::MOVED_TO).union(WatchMask::CREATE);
 
 /// File name (next to the config) that makes the daemon rescan when written.
 pub const RESCAN_TRIGGER: &str = "rescan";
@@ -292,7 +296,7 @@ impl Daemon {
                 });
                 continue;
             }
-            let r = self.inotify.watches().add(&f.input, WatchMask::CLOSE_WRITE | WatchMask::MOVED_TO);
+            let r = self.inotify.watches().add(&f.input, FOLDER_EVENTS);
             let error = match r {
                 Ok(wd) => {
                     self.watches.insert(wd, Some(i));
@@ -397,16 +401,25 @@ impl Daemon {
         }
     }
 
-    fn write_state(&mut self) {
+    /// Writes the state for the UI. Also called during long jobs (from the
+    /// progress callback), so newly arrived files show up meanwhile.
+    fn write_state(&self) {
+        #[derive(Serialize)]
+        struct Out<'a> {
+            #[serde(flatten)]
+            state: &'a State,
+            /// Files seen but not processed yet, oldest first.
+            pending: Vec<Pending>,
+        }
         let settle = Duration::from_secs(self.config.settle_seconds);
         let mut pending: Vec<_> = self.candidates.iter().collect();
         pending.sort_by_key(|(_, c)| c.stable_since);
-        self.state.pending = pending
+        let pending = pending
             .into_iter()
             .map(|(p, c)| Pending { path: p.display().to_string(), settled: c.stable_since.elapsed() >= settle })
             .collect();
         let tmp = self.paths.state.with_extension("json.tmp");
-        let r = fs::write(&tmp, serde_json::to_vec_pretty(&self.state).unwrap_or_default())
+        let r = fs::write(&tmp, serde_json::to_vec_pretty(&Out { state: &self.state, pending }).unwrap_or_default())
             .and_then(|()| fs::rename(&tmp, &self.paths.state));
         if let Err(e) = r {
             log::warn!("cannot write {}: {e}", self.paths.state.display());
@@ -451,6 +464,19 @@ impl Daemon {
                         self.last_scan = None;
                         continue;
                     }
+                    // The kernel dropped the watch: the folder was deleted,
+                    // renamed or unmounted. Rescans try to watch it again.
+                    if ev.mask.contains(inotify::EventMask::IGNORED) {
+                        if let Some(Some(folder)) = self.watches.remove(&ev.wd) {
+                            let input = &self.config.folders[folder].input;
+                            log::warn!("stopped watching {}: the folder was removed or unmounted", input.display());
+                            if let Some(st) = self.state.folders.get_mut(folder) {
+                                st.error = Some("the folder was removed or unmounted".into());
+                            }
+                            self.write_state();
+                        }
+                        continue;
+                    }
                     let (Some(&target), Some(name)) = (self.watches.get(&ev.wd), ev.name) else {
                         continue;
                     };
@@ -481,6 +507,23 @@ impl Daemon {
         Ok(())
     }
 
+    /// Watches enabled folders that lost (or never got) their watch, e.g.
+    /// after being recreated or remounted.
+    fn rewatch(&mut self) {
+        for (i, f) in self.config.folders.iter().enumerate() {
+            if !f.enabled || self.watches.values().any(|w| *w == Some(i)) {
+                continue;
+            }
+            if let Ok(wd) = self.inotify.watches().add(&f.input, FOLDER_EVENTS) {
+                log::info!("watching {} again", f.input.display());
+                self.watches.insert(wd, Some(i));
+                if let Some(st) = self.state.folders.get_mut(i) {
+                    st.error = None;
+                }
+            }
+        }
+    }
+
     /// Lists all input folders, adding PDFs as candidates.
     fn scan(&mut self) {
         // The UI may have unblocked files.
@@ -488,6 +531,7 @@ impl Daemon {
             Ok(b) => self.failed = b.into_iter().map(|(p, size, mtime)| (PathBuf::from(p), (size, mtime))).collect(),
             Err(e) => log::warn!("cannot read blocked files: {e:#}"),
         }
+        self.rewatch();
         let mut found = Vec::new();
         for (i, f) in self.config.folders.iter().enumerate() {
             if !f.enabled {
@@ -530,9 +574,6 @@ impl Daemon {
 
     /// Processes the oldest settled candidate, if any.
     fn process_settled(&mut self) {
-        if self.pool.is_none() {
-            return;
-        }
         let settle = Duration::from_secs(self.config.settle_seconds);
         let mut changed = false;
         let mut ready = None;
@@ -556,7 +597,8 @@ impl Daemon {
                 Ok(_) => {}
             }
         }
-        if let Some((path, _)) = ready {
+        // Without an OCR engine, files wait (still tracked for the UI).
+        if let Some((path, _)) = ready.filter(|_| self.pool.is_some()) {
             let c = self.candidates.remove(&path).unwrap();
             self.write_state();
             let folder = self.config.folders[c.folder].clone();
@@ -661,6 +703,7 @@ impl Daemon {
             if let Err(e) = self.db.update(id, details) {
                 log::warn!("cannot record progress: {e:#}");
             }
+            self.write_state();
         })?;
         details.report = Some(report.clone());
 

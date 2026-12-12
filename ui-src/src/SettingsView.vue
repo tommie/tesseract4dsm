@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
+import { usePolling } from './usePolling'
 import { getStatus, type ModelSet, type Status } from './api'
 import DurationInput from './DurationInput.vue'
 import SaveBar from './SaveBar.vue'
@@ -35,12 +36,7 @@ async function refreshState() {
     // Shown on the Status tab; the setting itself still works.
   }
 }
-let timer: ReturnType<typeof setInterval> | undefined
-onMounted(() => {
-  refreshState()
-  timer = setInterval(refreshState, 3000)
-})
-onUnmounted(() => clearInterval(timer))
+usePolling(refreshState, 3000)
 
 // Order matters to Tesseract only marginally, but keep the user's order.
 const languages = computed<string[]>({

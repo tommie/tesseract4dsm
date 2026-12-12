@@ -126,7 +126,6 @@ impl Db {
     }
 
     /// Opens an existing database read-only.
-    #[allow(dead_code)]
     pub fn open_readonly(path: &Path) -> Result<Db> {
         let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
             .with_context(|| format!("opening {}", path.display()))?;

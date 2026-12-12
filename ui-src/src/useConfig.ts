@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { getConfig, saveConfig, type Config } from './api'
 
 // Shared by the Folders and Settings tabs, which edit parts of the same
@@ -8,9 +8,21 @@ const installed = ref<string[]>([])
 const error = ref<string | null>(null)
 const saved = ref(false)
 const saving = ref(false)
+/** Increases on every (re)load, so views can drop state tied to the old data. */
+const loaded = ref(0)
+
+// "Saved." describes the config as saved; editing makes it stale.
+watch(
+  config,
+  () => {
+    if (!saving.value) saved.value = false
+  },
+  { deep: true, flush: 'sync' },
+)
 let loading: Promise<void> | null = null
 
 async function load() {
+  loaded.value++
   try {
     const r = await getConfig()
     config.value = r.config
@@ -49,5 +61,5 @@ async function reset() {
 
 export function useConfig() {
   loading ??= load()
-  return { config, installed, error, saved, saving, save, reset }
+  return { config, installed, error, saved, saving, save, reset, loaded }
 }

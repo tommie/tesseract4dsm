@@ -41,7 +41,10 @@ impl<E: Into<anyhow::Error>> From<E> for HttpError {
 }
 
 pub fn run(paths: &Paths) -> Result<()> {
-    let (status, body) = match handle(paths) {
+    // Read the request body even when refusing the request: replying with
+    // it unread makes DSM's nginx reset the HTTP/2 stream.
+    let request = read_body();
+    let (status, body) = match request.and_then(|b| handle(paths, &b)) {
         Ok(v) => (200, v),
         Err(HttpError(code, msg)) => (code, json!({ "error": msg })),
     };
@@ -61,7 +64,7 @@ pub fn run(paths: &Paths) -> Result<()> {
     Ok(())
 }
 
-fn handle(paths: &Paths) -> Result<Value, HttpError> {
+fn handle(paths: &Paths, body: &[u8]) -> Result<Value, HttpError> {
     // Defense in depth against cross-site requests: DSM's authenticate.cgi
     // checks this token only when its CSRF protection is on, and a JSON body
     // can't be sent cross-site without a CORS preflight (unlike a form).
@@ -95,9 +98,8 @@ fn handle(paths: &Paths) -> Result<Value, HttpError> {
             "languages": installed_languages(&paths.tessdata)?,
         })),
         ("POST", "config") => {
-            let body = read_body()?;
             let config: Config =
-                serde_json::from_slice(&body).map_err(|e| HttpError(400, format!("invalid config: {e}")))?;
+                serde_json::from_slice(body).map_err(|e| HttpError(400, format!("invalid config: {e}")))?;
             config.validate(&paths.tessdata).map_err(|e| HttpError(400, format!("{e:#}")))?;
             for f in &config.folders {
                 if f.enabled && !f.input.is_dir() {

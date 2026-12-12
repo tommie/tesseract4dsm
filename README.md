@@ -122,6 +122,10 @@ target-musl/release/tesseract4dsm ocr --tessdata DIR --lang swe+eng in.pdf out.p
 
 ## TODO
 
+- Pin model downloads to a repository commit and check SHA-256 sums
+  (Tesseract parses them in C++); today they come over HTTPS from `main`.
+- Files arriving while a long file is processed are only noticed after it.
+
 - Ship third-party license notices (Tesseract and Leptonica, zlib, libpng,
   and the Rust crates) in the package.
 

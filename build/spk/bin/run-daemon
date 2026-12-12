@@ -11,6 +11,10 @@ TMP="/var/packages/$PKG/tmp"
 [ -d "$TMP" ] && [ -w "$TMP" ] || TMP="$VAR/tmp"
 LOG="$VAR/daemon.log"
 
+# The job database and logs contain file names from all watched folders;
+# only the package user (the daemon and the UI's CGI) needs them.
+chmod 700 "$VAR"
+
 export RUST_LOG="${RUST_LOG:-info}"
 # The daemon appends to $LOG itself (and rotates it); the redirect catches
 # panics. Nothing reads the file, so SC2094 doesn't apply.

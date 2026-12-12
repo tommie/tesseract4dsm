@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, ref } from 'vue'
+import { usePolling } from './usePolling'
 import { getStatus, type Job, type Status } from './api'
 import JobDetail from './JobDetail.vue'
 import StatusIcon from './StatusIcon.vue'
@@ -35,12 +36,7 @@ async function refresh() {
 
 // Polling is enough here: the page is only open while someone looks at it,
 // and a job's progress changes every ~10-40 s (one page).
-let timer: ReturnType<typeof setInterval> | undefined
-onMounted(() => {
-  refresh()
-  timer = setInterval(refresh, 3000)
-})
-onUnmounted(() => clearInterval(timer))
+usePolling(refresh, 3000)
 
 const problems = computed(() => {
   const s = status.value
@@ -167,7 +163,7 @@ const statusLabel: Record<Job['status'], string> = {
             <td :title="j.input">{{ baseName(j.input) }}</td>
             <td>
               <span class="result"
-                ><StatusIcon :status="j.status" />{{
+                ><StatusIcon :status="j.status === 'done' && j.details.warning ? 'interrupted' : j.status" />{{
                   j.status === 'interrupted' && j.details.stopped ? 'Stopped' : statusLabel[j.status]
                 }}</span
               >

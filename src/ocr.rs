@@ -313,8 +313,10 @@ fn process_doc(
         Err(e) => {
             log::warn!("OCR'd before ({}), but can't recover the original: {e:#}", previous.describe());
             let (out, mut report) = process_revision(pool, input, doc, workdir, opts, progress)?;
-            report.previous_ocr =
-                Some(PreviousOcr { settings: previous.describe(), action: "kept, file changed since".into() });
+            report.previous_ocr = Some(PreviousOcr {
+                settings: previous.describe(),
+                action: format!("kept, original not recoverable: {e:#}"),
+            });
             return Ok((out, report));
         }
     };

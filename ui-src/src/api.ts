@@ -56,6 +56,7 @@ export interface Job {
     document_date?: { date: string; reason: string } | null
     arrival?: string | null
     stopped?: boolean | null
+    warning?: string | null
   }
   has_log: boolean
 }
