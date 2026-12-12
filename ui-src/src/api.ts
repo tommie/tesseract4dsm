@@ -8,8 +8,11 @@ export interface Folder {
   backup: string | null
 }
 
+export type ModelSet = 'fast' | 'standard' | 'best'
+
 export interface Config {
   languages: string
+  models: ModelSet
   rotate_pages: boolean
   threads: number
   settle_seconds: number
@@ -38,7 +41,7 @@ export interface Job {
     pages_total?: number
     pages_done?: number
     error?: string
-    report?: { pages: PageReport[]; seconds: number }
+    report?: { pages: PageReport[]; seconds: number; previous_ocr?: { settings: string; action: string } | null }
     original_moved_to?: string
     retried?: boolean
   }
@@ -52,6 +55,9 @@ export interface Status {
     engine_error: string | null
     folders: { input: string; error: string | null }[]
     pending: { path: string; settled: boolean }[]
+    models_in_use: ModelSet
+    models_download: { models: ModelSet; language: string; index: number; total: number } | null
+    models_error: string | null
   } | null
   jobs: Job[]
   counts: Record<string, number>

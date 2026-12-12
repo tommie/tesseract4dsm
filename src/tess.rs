@@ -57,6 +57,7 @@ unsafe extern "C" {
     fn TessBaseAPIClear(handle: *mut TessBaseAPI);
     fn TessBaseAPIEnd(handle: *mut TessBaseAPI);
     fn TessDeleteText(text: *const c_char);
+    fn TessVersion() -> *const c_char;
 
     fn TessPDFRendererCreate(
         outputbase: *const c_char,
@@ -84,6 +85,11 @@ pub fn quiet_leptonica<T>(f: impl FnOnce() -> T) -> T {
     let r = f();
     unsafe { setMsgSeverity(L_SEVERITY_WARNING) };
     r
+}
+
+/// The linked Tesseract's version, e.g. "5.5.1".
+pub fn version() -> String {
+    unsafe { CStr::from_ptr(TessVersion()) }.to_string_lossy().into_owned()
 }
 
 fn cpath(p: &Path) -> Result<CString> {

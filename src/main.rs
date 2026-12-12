@@ -4,8 +4,10 @@ mod daemon;
 mod db;
 mod image;
 mod logging;
+mod models;
 mod ocr;
 mod pdf;
+mod stamp;
 mod template;
 mod tess;
 
@@ -63,6 +65,7 @@ fn cmd_daemon(args: Vec<String>) -> Result<()> {
         db: var.join("jobs.sqlite"),
         state: var.join("state.json"),
         tessdata,
+        models: var.join("models"),
         workdir,
     })?;
     d.run()

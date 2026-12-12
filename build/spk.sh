@@ -39,6 +39,8 @@ mkdir -p "$stage/root/bin" "$stage/root/share/tessdata" "$stage/root/ui/images" 
 install -m 755 target-musl/release/$pkg build/spk/bin/run-daemon "$stage/root/bin/"
 strip "$stage/root/bin/$pkg"
 for l in $LANGS; do cp "$cache/$l.traineddata" "$stage/root/share/tessdata/"; done
+# Recorded in output PDFs, so a change of model set triggers re-OCR.
+echo tessdata_fast >"$stage/root/share/tessdata/MODELS"
 cp -r target-ui/. "$stage/root/ui/"
 cp build/spk/ui/config build/spk/ui/app.js "$stage/root/ui/"
 install -m 755 build/spk/ui/api.cgi "$stage/root/ui/"

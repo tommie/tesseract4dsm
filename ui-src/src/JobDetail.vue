@@ -68,6 +68,10 @@ const retry = () =>
       <dt>{{ job.status === 'failed' ? 'Moved to' : 'Original' }}</dt>
       <dd class="mono">{{ job.details.original_moved_to }}</dd>
     </template>
+    <template v-if="job.details.report?.previous_ocr">
+      <dt>Earlier OCR</dt>
+      <dd>{{ job.details.report.previous_ocr.settings }}; {{ job.details.report.previous_ocr.action }}</dd>
+    </template>
     <template v-if="job.details.error">
       <dt>Error</dt>
       <dd class="error">{{ job.details.error }}</dd>

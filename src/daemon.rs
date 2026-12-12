@@ -11,6 +11,7 @@ use std::fs;
 use std::io::Write;
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, bail};
@@ -19,6 +20,7 @@ use serde::Serialize;
 
 use crate::config::{Config, FAILED_DIR, Folder, Original};
 use crate::db::{Db, Details, Status};
+use crate::models::{self, Event, ModelSet, Progress};
 use crate::ocr::{self, EngineConfig, Pool};
 use crate::template::{self, Date};
 
@@ -26,7 +28,10 @@ pub struct Paths {
     pub config: PathBuf,
     pub db: PathBuf,
     pub state: PathBuf,
+    /// The bundled (fast) models.
     pub tessdata: PathBuf,
+    /// Where other model sets are downloaded to.
+    pub models: PathBuf,
     /// Scratch space for Tesseract's per-page output.
     pub workdir: PathBuf,
 }
@@ -43,6 +48,10 @@ pub struct State {
     pub folders: Vec<FolderState>,
     /// Files seen but not processed yet, oldest first.
     pub pending: Vec<Pending>,
+    /// The model set OCR currently uses (fast while others download).
+    pub models_in_use: ModelSet,
+    pub models_download: Option<Progress>,
+    pub models_error: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -88,6 +97,7 @@ pub struct Daemon {
     failed: HashMap<PathBuf, Fingerprint>,
     state: State,
     last_scan: Option<Instant>,
+    download: Option<Receiver<Event>>,
 }
 
 fn is_candidate_name(name: &OsStr) -> bool {
@@ -173,14 +183,23 @@ impl Daemon {
                 ..Default::default()
             },
             last_scan: None,
+            download: None,
         };
         d.apply_config(config);
         Ok(d)
     }
 
+    /// The engine to use: the configured model set if fully downloaded,
+    /// otherwise the bundled fast models.
     fn engine_config(&self) -> EngineConfig {
+        let wanted = self.config.models.dir(&self.paths.tessdata, &self.paths.models);
+        let tessdata = if models::missing(&wanted, &self.config.languages).is_empty() {
+            wanted
+        } else {
+            self.paths.tessdata.clone()
+        };
         EngineConfig {
-            tessdata: self.paths.tessdata.clone(),
+            tessdata,
             languages: self.config.languages.clone(),
             detect_orientation: self.config.rotate_pages,
             threads: self.config.threads,
@@ -206,18 +225,9 @@ impl Daemon {
         log::debug!("configuration: {}", serde_json::to_string(&config).unwrap_or_default());
         self.config = config;
 
-        let engine = self.engine_config();
-        if self.pool.as_ref().map(|p| &p.config) != Some(&engine) {
-            self.pool = None;
-            self.state.engine_error = None;
-            match self.config.validate(&self.paths.tessdata).and_then(|()| Pool::new(engine)) {
-                Ok(p) => self.pool = Some(p),
-                Err(e) => {
-                    log::error!("OCR engine unavailable: {e:#}");
-                    self.state.engine_error = Some(format!("{e:#}"));
-                }
-            }
-        }
+        // A new config is a new chance for a failed download.
+        self.state.models_error = None;
+        self.update_engine();
 
         for wd in self.watches.keys().cloned().collect::<Vec<_>>() {
             let _ = self.inotify.watches().remove(wd);
@@ -258,6 +268,69 @@ impl Daemon {
         self.write_state();
     }
 
+    /// Restarts the OCR pool if the engine settings changed, and starts
+    /// downloading models the config asks for.
+    fn update_engine(&mut self) {
+        let wanted = self.config.models.dir(&self.paths.tessdata, &self.paths.models);
+        let missing = models::missing(&wanted, &self.config.languages);
+        if !missing.is_empty() && self.download.is_none() && self.state.models_error.is_none() {
+            log::info!("downloading {} models for {}", self.config.models.repo(), missing.join(", "));
+            self.download = Some(models::download(
+                self.config.models,
+                &self.config.languages,
+                &self.paths.tessdata,
+                &self.paths.models,
+            ));
+        }
+
+        let engine = self.engine_config();
+        if self.pool.as_ref().map(|p| &p.config) != Some(&engine) {
+            self.pool = None;
+            self.state.engine_error = None;
+            match self.config.validate(&self.paths.tessdata).and_then(|()| Pool::new(engine.clone())) {
+                Ok(p) => {
+                    self.state.models_in_use =
+                        if engine.tessdata == self.paths.tessdata { ModelSet::Fast } else { self.config.models };
+                    self.pool = Some(p);
+                }
+                Err(e) => {
+                    log::error!("OCR engine unavailable: {e:#}");
+                    self.state.engine_error = Some(format!("{e:#}"));
+                }
+            }
+        }
+        self.write_state();
+    }
+
+    /// Handles news from a running model download.
+    fn poll_download(&mut self) {
+        let Some(rx) = &self.download else { return };
+        let mut finished = None;
+        let mut changed = false;
+        while let Ok(ev) = rx.try_recv() {
+            match ev {
+                Event::Progress(p) => {
+                    self.state.models_download = Some(p);
+                    changed = true;
+                }
+                Event::Finished(r) => finished = Some(r),
+            }
+        }
+        if let Some(r) = finished {
+            self.download = None;
+            self.state.models_download = None;
+            if let Err(e) = r {
+                log::error!("model download failed: {e:#}");
+                self.state.models_error = Some(format!("{e:#}"));
+            }
+            // Switch to the downloaded models, or start the next download
+            // if the config changed meanwhile.
+            self.update_engine();
+        } else if changed {
+            self.write_state();
+        }
+    }
+
     fn write_state(&mut self) {
         let settle = Duration::from_secs(self.config.settle_seconds);
         let mut pending: Vec<_> = self.candidates.iter().collect();
@@ -295,6 +368,7 @@ impl Daemon {
             if n > 0 {
                 self.read_events(&mut buf)?;
             }
+            self.poll_download();
             self.process_settled();
         }
     }

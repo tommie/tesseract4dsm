@@ -48,6 +48,8 @@ pub const FAILED_DIR: &str = "failed";
 pub struct Config {
     /// Tesseract language codes joined with '+', e.g. "swe+deu+eng".
     pub languages: String,
+    /// Tesseract model set; see `models`.
+    pub models: crate::models::ModelSet,
     /// Fix page orientation through /Rotate.
     pub rotate_pages: bool,
     /// Number of pages OCR'd in parallel. On the DS1513+ (2 cores, 4
@@ -68,6 +70,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             languages: "eng".into(),
+            models: crate::models::ModelSet::Fast,
             rotate_pages: true,
             threads: 2,
             settle_seconds: 10,

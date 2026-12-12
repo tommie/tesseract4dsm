@@ -12,6 +12,7 @@ use lopdf::content::Content;
 use lopdf::{Dictionary, Document, IncrementalDocument, Object, ObjectId, Stream};
 
 use crate::image::EncodedImage;
+use crate::stamp::{INFO_KEY, Stamp};
 
 /// An affine matrix [a b c d e f], as in PDF's `cm` operator.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -291,9 +292,11 @@ pub struct OcrPage {
     pub rotate: Option<u32>,
 }
 
-/// Appends text layers to `original` as one incremental update.
-pub fn graft(original: Vec<u8>, doc: Document, pages: &[OcrPage]) -> Result<Vec<u8>> {
+/// Appends text layers to `original` as one incremental update, recording
+/// `stamp` in the document info.
+pub fn graft(original: Vec<u8>, doc: Document, pages: &[OcrPage], stamp: &Stamp) -> Result<Vec<u8>> {
     let mut inc = IncrementalDocument::create_from(original, doc);
+    set_stamp(&mut inc, stamp)?;
 
     for p in pages {
         let text_doc = &p.text_doc;
@@ -366,6 +369,29 @@ pub fn graft(original: Vec<u8>, doc: Document, pages: &[OcrPage]) -> Result<Vec<
     let mut out = Vec::new();
     inc.save_to(&mut out).context("writing incremental update")?;
     Ok(out)
+}
+
+/// Adds the stamp to the document info, creating it if needed.
+fn set_stamp(inc: &mut IncrementalDocument, stamp: &Stamp) -> Result<()> {
+    let value = Object::Dictionary(stamp.to_dict());
+    // The new trailer starts as a copy of the previous one.
+    match inc.new_document.trailer.get(b"Info").ok().cloned() {
+        Some(Object::Reference(id)) => {
+            inc.opt_clone_object_to_new_document(id)?;
+            inc.new_document.get_object_mut(id)?.as_dict_mut()?.set(INFO_KEY, value);
+        }
+        Some(Object::Dictionary(mut d)) => {
+            d.set(INFO_KEY, value);
+            inc.new_document.trailer.set("Info", d);
+        }
+        _ => {
+            let mut d = Dictionary::new();
+            d.set(INFO_KEY, value);
+            let id = inc.new_document.add_object(d);
+            inc.new_document.trailer.set("Info", Object::Reference(id));
+        }
+    }
+    Ok(())
 }
 
 /// Formats a number compactly for content streams (no exponent notation).

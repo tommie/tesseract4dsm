@@ -1,10 +1,44 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { getStatus, type ModelSet, type Status } from './api'
 import DurationInput from './DurationInput.vue'
 import SaveBar from './SaveBar.vue'
 import { useConfig } from './useConfig'
 
 const { config, installed, error, save } = useConfig()
+
+// Hints from comparing the sets on DS1513+ scans (Swedish, German and
+// English invoices and receipts): none was clearly more accurate overall.
+const modelSets: { id: ModelSet; name: string; hint: string }[] = [
+  { id: 'fast', name: 'Fast', hint: 'Quickest. Kept accented letters such as ä, é and å most reliably in tests.' },
+  {
+    id: 'standard',
+    name: 'Standard',
+    hint: 'About 1.5 times slower than Fast. Read some text Fast missed, but dropped accents more often.',
+  },
+  {
+    id: 'best',
+    name: 'Best',
+    hint: 'About 2.7 times slower than Fast. Read some codes and text Fast missed; occasionally dropped accents.',
+  },
+]
+const modelName = (id: ModelSet) => modelSets.find((m) => m.id === id)?.name ?? id
+
+// Download progress comes from the daemon's state.
+const state = ref<Status['state']>(null)
+async function refreshState() {
+  try {
+    state.value = (await getStatus()).state
+  } catch {
+    // Shown on the Status tab; the setting itself still works.
+  }
+}
+let timer: ReturnType<typeof setInterval> | undefined
+onMounted(() => {
+  refreshState()
+  timer = setInterval(refreshState, 3000)
+})
+onUnmounted(() => clearInterval(timer))
 
 // Order matters to Tesseract only marginally, but keep the user's order.
 const languages = computed<string[]>({
@@ -78,6 +112,30 @@ const languageNames: Record<string, string> = {
       </div>
     </div>
 
+    <h2>OCR models</h2>
+    <div class="models">
+      <label v-for="m in modelSets" :key="m.id" class="check">
+        <input v-model="config.models" type="radio" name="models" :value="m.id" />
+        <span
+          ><strong>{{ m.name }}</strong> <span class="muted">{{ m.hint }}</span></span
+        >
+      </label>
+    </div>
+    <p v-if="state?.models_download" class="muted">
+      Downloading {{ modelName(state.models_download.models) }} models:
+      {{ languageNames[state.models_download.language] ?? state.models_download.language }} ({{
+        state.models_download.index
+      }}
+      of {{ state.models_download.total }}). Files are OCR'd with {{ modelName(state.models_in_use) }} models meanwhile.
+    </p>
+    <p v-else-if="state?.models_error" class="error">
+      Downloading models failed: {{ state.models_error }}. Files are OCR'd with
+      {{ modelName(state.models_in_use) }} models. Save the settings to try again.
+    </p>
+    <p v-else-if="state && state.models_in_use !== config.models" class="muted">
+      In use: {{ modelName(state.models_in_use) }} models; save to download {{ modelName(config.models) }}.
+    </p>
+
     <h2>Processing</h2>
     <div class="fields">
       <label class="check"><input v-model="config.rotate_pages" type="checkbox" /> Adjust page orientation</label>
@@ -124,6 +182,17 @@ const languageNames: Record<string, string> = {
   background: #e6f3fd;
   border-color: var(--accent);
   color: var(--accent);
+}
+
+.models {
+  display: grid;
+  gap: 6px;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .fields .check {

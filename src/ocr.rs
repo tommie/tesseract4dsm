@@ -16,6 +16,7 @@ use lopdf::Document;
 
 use crate::image::EncodedImage;
 use crate::pdf::{self, ImagePage, Matrix, OcrPage, PageKind};
+use crate::stamp::{self, Stamp};
 use crate::tess::{self, Engine, PdfRenderer};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -85,6 +86,18 @@ impl Pool {
             }
             Ok(pool)
         })
+    }
+
+    /// The stamp for files OCR'd by this pool.
+    pub fn stamp(&self, original_length: usize) -> Stamp {
+        Stamp {
+            program: format!("tesseract4dsm {}", env!("CARGO_PKG_VERSION")),
+            tesseract: tess::version(),
+            models: stamp::models_name(&self.config.tessdata),
+            languages: self.config.languages.clone(),
+            rotate: self.config.detect_orientation,
+            original_length,
+        }
     }
 
     fn shutdown(&mut self) {
@@ -168,6 +181,17 @@ pub struct PageReport {
 pub struct DocReport {
     pub pages: Vec<PageReport>,
     pub seconds: f64,
+    /// Set if the file had been OCR'd by us before.
+    #[serde(default)]
+    pub previous_ocr: Option<PreviousOcr>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct PreviousOcr {
+    /// The settings recorded in the file.
+    pub settings: String,
+    /// What we did about it.
+    pub action: String,
 }
 
 impl DocReport {
@@ -184,13 +208,9 @@ impl DocReport {
 /// private to this call.
 ///
 /// `progress` is called with (pages OCR'd, pages to OCR) as pages complete.
-/// What `process` does besides the default.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct Options {
-    /// See `pdf::classify_page`.
-    pub ignore_existing_text: bool,
-}
-
+///
+/// A file we OCR'd before (see `stamp`) is passed through if the settings
+/// are unchanged, or cut back to its original and OCR'd again otherwise.
 pub fn process(
     pool: &Pool,
     input: &[u8],
@@ -200,6 +220,66 @@ pub fn process(
 ) -> Result<(Vec<u8>, DocReport)> {
     let started = Instant::now();
     let doc = Document::load_mem(&pdf::normalize_for_parse(input)).context("parsing PDF")?;
+    let Some(previous) = Stamp::from_doc(&doc) else {
+        return process_revision(pool, input, doc, workdir, opts, progress);
+    };
+    let current = pool.stamp(0);
+    let original = match stamp::original_revision(input, &doc, &previous) {
+        Ok(o) => o,
+        Err(e) => {
+            log::warn!("OCR'd before ({}), but can't recover the original: {e:#}", previous.describe());
+            let (out, mut report) = process_revision(pool, input, doc, workdir, opts, progress)?;
+            report.previous_ocr =
+                Some(PreviousOcr { settings: previous.describe(), action: "kept, file changed since".into() });
+            return Ok((out, report));
+        }
+    };
+    if previous.same_ocr(&current) {
+        log::info!("already OCR'd with the current settings; keeping it");
+        let pages = doc
+            .get_pages()
+            .keys()
+            .map(|&page| PageReport {
+                page,
+                skipped: Some("already OCR'd with the current settings".into()),
+                confidence: None,
+                chars: None,
+                rotated_to: None,
+                text: String::new(),
+            })
+            .collect();
+        let report = DocReport {
+            pages,
+            seconds: started.elapsed().as_secs_f64(),
+            previous_ocr: Some(PreviousOcr { settings: previous.describe(), action: "kept, same settings".into() }),
+        };
+        return Ok((input.to_vec(), report));
+    }
+    log::info!("replacing earlier OCR ({}) with {}", previous.describe(), current.describe());
+    let doc = Document::load_mem(&pdf::normalize_for_parse(original)).context("parsing original revision")?;
+    let (out, mut report) = process_revision(pool, original, doc, workdir, opts, progress)?;
+    report.previous_ocr = Some(PreviousOcr { settings: previous.describe(), action: "replaced".into() });
+    Ok((out, report))
+}
+
+/// What `process` does besides the default.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Options {
+    /// See `pdf::classify_page`.
+    pub ignore_existing_text: bool,
+}
+
+/// OCRs one revision of a file (the file, or the original inside a file we
+/// OCR'd before).
+fn process_revision(
+    pool: &Pool,
+    input: &[u8],
+    doc: Document,
+    workdir: &Path,
+    opts: Options,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<(Vec<u8>, DocReport)> {
+    let started = Instant::now();
     if doc.is_encrypted() {
         // Writing an update would need re-encryption, and lopdf refuses.
         bail!("encrypted PDFs are not supported");
@@ -232,7 +312,10 @@ pub fn process(
     }
 
     if image_pages.is_empty() {
-        return Ok((input.to_vec(), DocReport { pages: reports, seconds: started.elapsed().as_secs_f64() }));
+        return Ok((
+            input.to_vec(),
+            DocReport { pages: reports, seconds: started.elapsed().as_secs_f64(), previous_ocr: None },
+        ));
     }
 
     let tx = pool.tx.as_ref().ok_or_else(|| anyhow!("OCR pool is shut down"))?;
@@ -283,6 +366,6 @@ pub fn process(
         ocr_pages.push(OcrPage { page_id: *page_id, ctm: *ctm, text_doc, rotate });
     }
 
-    let out = pdf::graft(input.to_vec(), doc, &ocr_pages)?;
-    Ok((out, DocReport { pages: reports, seconds: started.elapsed().as_secs_f64() }))
+    let out = pdf::graft(input.to_vec(), doc, &ocr_pages, &pool.stamp(input.len()))?;
+    Ok((out, DocReport { pages: reports, seconds: started.elapsed().as_secs_f64(), previous_ocr: None }))
 }

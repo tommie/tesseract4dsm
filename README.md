@@ -17,9 +17,23 @@ mode, as a single static binary without Docker or Python.
 - The output is the original file byte for byte, followed by an incremental
   update that adds the text layer and, if Tesseract is confident, fixes
   `/Rotate`. Page images are never re-encoded or deskewed.
+- Outputs record the OCR settings (program, Tesseract version, model set,
+  languages, orientation) and the original's length in the document info
+  (`/Tesseract4dsm`). Putting an output back into an input folder keeps it
+  if the settings are unchanged, and otherwise OCRs the original again
+  (the original bytes are a prefix of the output). If the file was edited
+  after OCR, it is left alone.
 - The OCR'd file goes to the output folder (which may contain `$YYYY`, `$YY`,
   `$MM`, `$DD` from the file's arrival date). The original is moved to a
   backup folder or deleted. Failures go to `<input>/failed/`.
+
+## OCR models
+
+Settings › OCR models chooses between Tesseract's `tessdata_fast` (bundled),
+`tessdata` ("Standard") and `tessdata_best`. The latter two are downloaded
+on demand for the selected languages from the tesseract-ocr GitHub
+repositories into `/var/packages/tesseract4dsm/var/models/`, using DSM's
+curl; OCR uses the fast models until the download completes.
 
 ## Failures and debugging
 
