@@ -232,6 +232,17 @@ impl Db {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Jobs older than job `before`, newest first.
+    pub fn older(&self, before: i64, limit: i64) -> Result<Vec<Job>> {
+        self.query("WHERE id < ?1 ORDER BY id DESC LIMIT ?2", params![before, limit])
+    }
+
+    /// Deletes the history of finished jobs (with their logs); a running
+    /// job is kept. Returns how many were deleted.
+    pub fn clear_finished(&self) -> Result<usize> {
+        Ok(self.conn.execute("DELETE FROM jobs WHERE status != 'running'", [])?)
+    }
+
     pub fn recent(&self, limit: i64) -> Result<Vec<Job>> {
         self.query("ORDER BY id DESC LIMIT ?1", params![limit])
     }
@@ -320,6 +331,13 @@ mod tests {
 
         let ro = Db::open_readonly(&path).unwrap();
         assert_eq!(ro.get(id).unwrap().unwrap().input, "/in/a.pdf");
+
+        let newest = db.recent(1).unwrap()[0].id;
+        assert!(db.older(newest, 100).unwrap().iter().all(|j| j.id < newest));
+        db.start(Path::new("/in/running.pdf"), &Details::default()).unwrap();
+        assert!(db.clear_finished().unwrap() > 0);
+        let left = db.recent(100).unwrap();
+        assert_eq!(left.iter().map(|j| j.status).collect::<Vec<_>>(), vec![Status::Running]);
         let _ = std::fs::remove_file(&path);
     }
 }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { usePolling } from './usePolling'
-import { getStatus, type Job, type Status } from './api'
+import { clearHistory, getOlderJobs, getStatus, type Job, type Status } from './api'
 import JobDetail from './JobDetail.vue'
 import StatusIcon from './StatusIcon.vue'
 
@@ -10,11 +10,51 @@ const loadError = ref<string | null>(null)
 const expanded = ref<number | null>(null)
 const showAllWaiting = ref(false)
 
+// Matches the API's page size (JOBS_PAGE in src/cgi.rs).
+const JOBS_PAGE = 50
+
 // The waiting list can be long after pointing a folder at a backlog.
 const WAITING_SHOWN = 10
 
 const current = computed(() => status.value?.jobs.find((j) => j.status === 'running') ?? null)
-const finished = computed(() => status.value?.jobs.filter((j) => j.status !== 'running') ?? [])
+// The newest page comes with each poll; older pages are loaded on demand
+// and kept, without duplicates where the pages meet.
+const older = ref<Job[]>([])
+const moreLoading = ref(false)
+const noMore = ref(false)
+const finished = computed(() => {
+  const page = status.value?.jobs.filter((j) => j.status !== 'running') ?? []
+  const oldest = page.length ? page[page.length - 1]!.id : Infinity
+  return [...page, ...older.value.filter((j) => j.id < oldest)]
+})
+
+async function showMore() {
+  const last = finished.value[finished.value.length - 1]
+  if (!last) return
+  moreLoading.value = true
+  try {
+    const { jobs } = await getOlderJobs(last.id)
+    older.value = [...older.value, ...jobs]
+    noMore.value = jobs.length < JOBS_PAGE
+  } catch (e) {
+    loadError.value = (e as Error).message
+  } finally {
+    moreLoading.value = false
+  }
+}
+
+const confirmingClear = ref(false)
+async function clear() {
+  confirmingClear.value = false
+  try {
+    await clearHistory()
+    older.value = []
+    noMore.value = false
+    await refresh()
+  } catch (e) {
+    loadError.value = (e as Error).message
+  }
+}
 const waiting = computed(() => {
   const all = status.value?.state?.pending ?? []
   return showAllWaiting.value ? all : all.slice(0, WAITING_SHOWN)
@@ -146,6 +186,14 @@ const statusLabel: Record<Job['status'], string> = {
     </template>
 
     <h2>Recent files</h2>
+    <div v-if="finished.length" class="history-actions">
+      <template v-if="confirmingClear">
+        <span>Remove all finished files from this list, with their logs?</span>
+        <button type="button" class="danger" @click="clear">Clear</button>
+        <button type="button" @click="confirmingClear = false">Cancel</button>
+      </template>
+      <button v-else type="button" @click="confirmingClear = true">Clear history</button>
+    </div>
     <p v-if="!finished.length" class="muted">No files processed yet.</p>
     <table v-else>
       <thead>
@@ -180,6 +228,15 @@ const statusLabel: Record<Job['status'], string> = {
         </template>
       </tbody>
     </table>
+    <button
+      v-if="finished.length >= JOBS_PAGE && !noMore"
+      type="button"
+      class="more"
+      :disabled="moreLoading"
+      @click="showMore"
+    >
+      Show older files
+    </button>
   </template>
 </template>
 
@@ -212,6 +269,18 @@ const statusLabel: Record<Job['status'], string> = {
   height: 100%;
   background: var(--accent);
   transition: width 0.3s;
+}
+
+.history-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.danger {
+  background: var(--error);
+  color: #fff;
 }
 
 .more {

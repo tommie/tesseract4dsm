@@ -24,6 +24,9 @@ pub struct Paths {
     pub log: PathBuf,
 }
 
+/// Jobs per page of the history.
+const JOBS_PAGE: i64 = 50;
+
 /// The package log view shows this much of the end of the log.
 const LOG_TAIL: u64 = 64 * 1024;
 
@@ -91,6 +94,11 @@ fn handle(paths: &Paths, body: &[u8]) -> Result<Value, HttpError> {
             let log = Db::open_readonly(&paths.db)?.log(id)?;
             Ok(json!({ "log": log }))
         }
+        ("GET", "jobs") => {
+            let before = params.get("before").and_then(|s| s.parse().ok()).unwrap_or(i64::MAX);
+            Ok(json!({ "jobs": Db::open_readonly(&paths.db)?.older(before, JOBS_PAGE)? }))
+        }
+        ("POST", "clear") => Ok(json!({ "deleted": Db::open(&paths.db)?.clear_finished()? })),
         ("GET", "log") => package_log(&paths.log, params.get("full") == Some(&"1")),
         ("POST", "retry") => retry(paths, job_id(&params)?),
         ("GET", "config") => Ok(json!({
@@ -129,7 +137,7 @@ fn status(paths: &Paths) -> Result<Value, HttpError> {
     let running =
         state.get("pid").and_then(Value::as_u64).is_some_and(|pid| Path::new(&format!("/proc/{pid}")).exists());
     let (jobs, counts) = match Db::open_readonly(&paths.db) {
-        Ok(db) => (db.recent(50)?, db.counts()?),
+        Ok(db) => (db.recent(JOBS_PAGE)?, db.counts()?),
         // Before the daemon's first start there is no database.
         Err(_) => (Vec::new(), Vec::new()),
     };
