@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import type { Folder } from './api'
 import SaveBar from './SaveBar.vue'
 import { useConfig } from './useConfig'
@@ -14,8 +15,18 @@ async function browse(f: Folder, field: 'input' | 'output' | 'backup', title: st
 
 const { config, error, save } = useConfig()
 
-function addFolder() {
-  config.value?.folders.push({
+// Like Control Panel › Shared Folder: a list with a toolbar, where the
+// selected row is expanded. Here it is edited in place, so there is no Edit
+// dialog; changes apply with the form's Apply button.
+const selected = ref<number | null>(null)
+
+function toggle(i: number) {
+  selected.value = selected.value === i ? null : i
+}
+
+function create() {
+  if (!config.value) return
+  config.value.folders.push({
     enabled: true,
     input: '',
     output: '',
@@ -24,128 +35,229 @@ function addFolder() {
     name: null,
     arrival: 'mtime',
   })
+  selected.value = config.value.folders.length - 1
 }
 
-function removeFolder(f: Folder) {
-  if (config.value) config.value.folders = config.value.folders.filter((x) => x !== f)
+function remove() {
+  if (!config.value || selected.value === null) return
+  config.value.folders.splice(selected.value, 1)
+  selected.value = null
 }
 </script>
 
 <template>
   <p v-if="!config && !error" class="muted">Loading…</p>
   <form v-if="config" @submit.prevent="save">
-    <h2>Folders</h2>
-    <p class="muted">
-      New PDFs in an input folder get a text layer and are written to the output folder. Use full paths such as
-      /volume1/documents/incoming. Output and backup folders may contain $YYYY, $YY, $MM and $DD, which are replaced by
-      the date the file arrived, e.g. /volume1/documents/$YYYY-$MM. Some scanners record the scan time only as the
-      file's modification time, others in the PDF or its file name; choose per folder.
-    </p>
-    <p class="muted">
-      For the date written in the document instead, use $DOC_YYYY, $DOC_YY, $DOC_MM and $DOC_DD; they fall back to the
-      arrival date when no date is found. File names may also use $NAME (the original name) and $TIME (the arrival
-      time), e.g. $DOC_YYYY-$DOC_MM-$DOC_DD $NAME.
-    </p>
-    <p class="muted">
-      The package runs as the user <span class="mono">tesseract4dsm</span>, which needs read/write permission on these
-      shared folders (Control Panel › Shared Folder › Edit › Permissions › System internal user).
-    </p>
-    <p v-if="!config.folders.length" class="muted">No folders yet.</p>
-    <!-- One block per folder with full-width fields: paths are long, and
-         table columns cut them off. -->
-    <div v-for="(f, i) in config.folders" :key="i" class="folder">
-      <label :for="`in-${i}`">Input</label>
-      <div class="path">
-        <input :id="`in-${i}`" v-model="f.input" type="text" placeholder="/volume1/documents/incoming" />
-        <button v-if="pickable" type="button" @click="browse(f, 'input', 'Choose input folder')">Select</button>
-      </div>
-      <label :for="`out-${i}`">Output</label>
-      <div class="path">
-        <input :id="`out-${i}`" v-model="f.output" type="text" placeholder="/volume1/documents/$YYYY" />
-        <button v-if="pickable" type="button" @click="browse(f, 'output', 'Choose output folder')">Select</button>
-      </div>
-      <label :for="`name-${i}`">File name</label>
-      <input
-        :id="`name-${i}`"
-        :value="f.name ?? ''"
-        type="text"
-        placeholder="Same as the original"
-        @input="f.name = ($event.target as HTMLInputElement).value || null"
-      />
-      <label :for="`arrival-${i}`">Arrival time</label>
-      <select :id="`arrival-${i}`" v-model="f.arrival" class="arrival">
-        <option value="mtime">When the file was last modified</option>
-        <option value="created">PDF creation date, else when last modified</option>
-        <option value="filename">Date and time in the file name, else when last modified</option>
-      </select>
-      <label :for="`orig-${i}`">Original</label>
-      <div class="original">
-        <select :id="`orig-${i}`" v-model="f.original">
-          <option value="backup">Move to</option>
-          <option value="delete">Delete</option>
-        </select>
-        <input
-          v-if="f.original === 'backup'"
-          v-model="f.backup"
-          type="text"
-          aria-label="Folder for originals"
-          placeholder="/volume1/documents/originals"
-        />
-        <button
-          v-if="pickable && f.original === 'backup'"
-          type="button"
-          @click="browse(f, 'backup', 'Choose folder for originals')"
-        >
-          Select
+    <div class="toolbar">
+      <button type="button" @click="create">Create</button>
+      <button type="button" :disabled="selected === null" @click="remove">Delete</button>
+    </div>
+
+    <div class="list">
+      <p v-if="!config.folders.length" class="muted empty">No folders yet.</p>
+      <div v-for="(f, i) in config.folders" :key="i" class="row" :class="{ selected: selected === i }">
+        <button type="button" class="summary" :aria-expanded="selected === i" @click="toggle(i)">
+          <svg class="folder-icon" :class="{ off: !f.enabled }" viewBox="0 0 32 28" aria-hidden="true">
+            <path d="M2 4a2 2 0 0 1 2-2h8l3 3h13a2 2 0 0 1 2 2v17a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2z" />
+          </svg>
+          <span class="titles">
+            <span class="title">{{ f.input || 'New folder' }}</span>
+            <span class="subtitle"
+              >{{ f.enabled ? '' : 'Disabled · ' }}to {{ f.output || '…' }}{{ f.name ? ` as ${f.name}` : '' }}</span
+            >
+          </span>
+          <svg class="chevron" viewBox="0 0 24 24" aria-hidden="true">
+            <path :d="selected === i ? 'm6 15 6-6 6 6' : 'm6 9 6 6 6-6'" />
+          </svg>
         </button>
-      </div>
-      <span></span>
-      <div class="folder-actions">
-        <label class="check"><input v-model="f.enabled" type="checkbox" /> Enabled</label>
-        <button type="button" @click="removeFolder(f)">Remove</button>
+
+        <div v-if="selected === i" class="editor">
+          <label :for="`in-${i}`">Input</label>
+          <div class="path">
+            <input :id="`in-${i}`" v-model="f.input" type="text" placeholder="/volume1/documents/incoming" />
+            <button v-if="pickable" type="button" @click="browse(f, 'input', 'Choose input folder')">Select</button>
+          </div>
+
+          <label :for="`out-${i}`">Output</label>
+          <div class="path">
+            <input :id="`out-${i}`" v-model="f.output" type="text" placeholder="/volume1/documents/$YYYY" />
+            <button v-if="pickable" type="button" @click="browse(f, 'output', 'Choose output folder')">Select</button>
+          </div>
+          <span></span>
+          <p class="hint">
+            $YYYY, $YY, $MM, $DD: when the file arrived. $DOC_YYYY, $DOC_YY, $DOC_MM, $DOC_DD: the date in the document,
+            or the arrival date if none is found.
+          </p>
+
+          <label :for="`name-${i}`">File name</label>
+          <input
+            :id="`name-${i}`"
+            :value="f.name ?? ''"
+            type="text"
+            placeholder="Same as the original"
+            @input="f.name = ($event.target as HTMLInputElement).value || null"
+          />
+          <span></span>
+          <p class="hint">
+            The date placeholders, $NAME (the original name) and $TIME (the arrival time), e.g.
+            $DOC_YYYY-$DOC_MM-$DOC_DD $NAME.
+          </p>
+
+          <label :for="`arrival-${i}`">Arrival time</label>
+          <select :id="`arrival-${i}`" v-model="f.arrival" class="arrival">
+            <option value="mtime">When the file was last modified</option>
+            <option value="created">PDF creation date, else when last modified</option>
+            <option value="filename">Date and time in the file name, else when last modified</option>
+          </select>
+
+          <label :for="`orig-${i}`">Original</label>
+          <div class="original">
+            <select :id="`orig-${i}`" v-model="f.original">
+              <option value="backup">Move to</option>
+              <option value="delete">Delete</option>
+            </select>
+            <input
+              v-if="f.original === 'backup'"
+              v-model="f.backup"
+              type="text"
+              aria-label="Folder for originals"
+              placeholder="/volume1/documents/originals"
+            />
+            <button
+              v-if="pickable && f.original === 'backup'"
+              type="button"
+              @click="browse(f, 'backup', 'Choose folder for originals')"
+            >
+              Select
+            </button>
+          </div>
+
+          <span></span>
+          <label class="check"><input v-model="f.enabled" type="checkbox" /> Enabled</label>
+        </div>
       </div>
     </div>
-    <p v-if="config.folders.length" class="muted">
-      Files that cannot be processed are moved to a "failed" folder inside the input folder.
+
+    <p class="muted note">
+      Files that cannot be processed are moved to a "failed" folder inside the input folder. The package runs as the
+      user <span class="mono">tesseract4dsm</span>, which needs read/write permission on these shared folders (Control
+      Panel › Shared Folder › Edit › Permissions › System internal user).
     </p>
-    <button type="button" @click="addFolder">Add folder</button>
     <SaveBar />
   </form>
   <p v-else-if="error" class="error">{{ error }}</p>
 </template>
 
 <style scoped>
-.folder {
+/* The toolbar and list span the full width, like Control Panel's lists. */
+.toolbar {
+  display: flex;
+  gap: 6px;
+  margin: 12px 0 8px calc(-1 * var(--check-indent));
+}
+
+.list {
+  margin-left: calc(-1 * var(--check-indent));
+  border-top: 1px solid var(--line);
+}
+
+.empty {
+  padding: 12px 16px;
+  margin: 0;
+}
+
+.row {
+  border-bottom: 1px solid var(--line);
+}
+
+.row.selected {
+  background: rgba(5, 127, 235, 0.08);
+}
+
+.summary {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  height: auto;
+  padding: 10px 16px;
+  border-radius: 0;
+  background: none;
+  text-align: left;
+}
+
+.folder-icon {
+  width: 32px;
+  height: 28px;
+  flex: none;
+  fill: #f9b82a;
+}
+
+.folder-icon.off {
+  fill: #c6d4e0;
+}
+
+.titles {
+  display: grid;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
+.title {
+  font-weight: bold;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subtitle {
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chevron {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 2;
+}
+
+/* Fields line up under the row's title (icon width + gap + row padding). */
+.editor {
   display: grid;
   grid-template-columns: 152px 1fr;
   gap: 8px 12px;
   align-items: center;
-  padding: 12px 0;
-  border-bottom: 1px solid var(--line);
+  padding: 4px 16px 16px 62px;
+}
+
+.hint {
+  margin: -4px 0 4px;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .arrival {
   justify-self: start;
 }
 
-.path {
-  display: flex;
-  gap: 6px;
-}
-
+.path,
 .original {
   display: flex;
   gap: 6px;
 }
 
 /* In the field column, the box aligns with the fields instead of hanging. */
-.folder .check {
+.editor .check {
   margin-left: 0;
 }
 
-.folder-actions {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
+.note {
+  margin-top: 12px;
 }
 </style>
