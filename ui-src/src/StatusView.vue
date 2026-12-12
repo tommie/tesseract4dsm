@@ -100,6 +100,12 @@ const statusLabel: Record<Job['status'], string> = {
     <p v-if="status.running && status.state && !status.state.folders.length" class="muted">
       No folders are set up yet. Add one under Folders.
     </p>
+    <p
+      v-else-if="status.running && status.state && !status.state.folders.some((f) => f.enabled !== false)"
+      class="muted"
+    >
+      All folders are disabled. Enable one under Folders.
+    </p>
 
     <template v-if="current">
       <h2>Processing</h2>

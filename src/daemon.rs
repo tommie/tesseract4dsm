@@ -23,7 +23,7 @@ use crate::db::{Db, Details, Status};
 use crate::models::{self, Event, ModelSet, Progress};
 use crate::ocr::{self, EngineConfig, Pool};
 use crate::template::{self, Date};
-use crate::{arrival, dates};
+use crate::{arrival, dates, fsutil};
 
 pub struct Paths {
     pub config: PathBuf,
@@ -65,6 +65,7 @@ pub struct Pending {
 #[derive(Debug, Serialize)]
 pub struct FolderState {
     pub input: String,
+    pub enabled: bool,
     pub error: Option<String>,
 }
 
@@ -74,6 +75,13 @@ struct Candidate {
     size: u64,
     mtime: i64,
     stable_since: Instant,
+}
+
+/// A successfully OCR'd file.
+struct Done {
+    output: PathBuf,
+    /// Why the original could not be moved away or deleted, if so.
+    original_error: Option<String>,
 }
 
 /// Size and mtime (ns since the epoch), identifying a file version.
@@ -104,7 +112,9 @@ pub struct Daemon {
 }
 
 fn is_candidate_name(name: &OsStr) -> bool {
-    let name = name.to_string_lossy();
+    // Non-UTF-8 names can't be stored losslessly in the job database (which
+    // the crash guard relies on); DSM's file services write UTF-8 anyway.
+    let Some(name) = name.to_str() else { return false };
     // Dotfiles include our own temporary outputs and partial uploads from
     // many clients; DSM metadata dirs start with @ or #.
     !name.starts_with(['.', '@', '#']) && name.to_ascii_lowercase().ends_with(".pdf")
@@ -115,7 +125,7 @@ fn mtime_ns(t: SystemTime) -> i64 {
 }
 
 fn fingerprint(path: &Path) -> std::io::Result<Fingerprint> {
-    let m = fs::metadata(path)?;
+    let m = fs::symlink_metadata(path)?;
     Ok((m.len(), mtime_ns(m.modified()?)))
 }
 
@@ -161,7 +171,7 @@ impl Daemon {
             }
             let failed_dir = input.parent().unwrap_or(Path::new("/")).join(FAILED_DIR);
             let error = format!("processing was interrupted {MAX_CRASHES} times, most likely by a crash");
-            match move_unique(input, &failed_dir) {
+            match fsutil::move_unique(input, &failed_dir) {
                 Ok(to) => job.details.original_moved_to = Some(to.display().to_string()),
                 Err(e) => {
                     log::error!("cannot move {} to {}: {e:#}", input.display(), failed_dir.display());
@@ -274,6 +284,12 @@ impl Daemon {
 
         for (i, f) in self.config.folders.iter().enumerate() {
             if !f.enabled {
+                // Listed anyway, so the UI can tell "disabled" from "none".
+                self.state.folders.push(FolderState {
+                    input: f.input.display().to_string(),
+                    enabled: false,
+                    error: None,
+                });
                 continue;
             }
             let r = self.inotify.watches().add(&f.input, WatchMask::CLOSE_WRITE | WatchMask::MOVED_TO);
@@ -288,7 +304,7 @@ impl Daemon {
                     Some(e.to_string())
                 }
             };
-            self.state.folders.push(FolderState { input: f.input.display().to_string(), error });
+            self.state.folders.push(FolderState { input: f.input.display().to_string(), enabled: true, error });
         }
         self.last_scan = None;
         self.write_state();
@@ -492,7 +508,8 @@ impl Daemon {
         if !path.file_name().is_some_and(is_candidate_name) {
             return;
         }
-        let Ok(meta) = fs::metadata(path) else { return };
+        // Symlinks are never followed (see fsutil); report-free skip.
+        let Ok(meta) = fs::symlink_metadata(path) else { return };
         if !meta.is_file() {
             return;
         }
@@ -572,7 +589,19 @@ impl Daemon {
         }
 
         let r = match result {
-            Ok(output) => {
+            Ok(Done { output, original_error }) => {
+                if let Some(e) = original_error {
+                    // The output exists; failing the job would make a Retry
+                    // produce a duplicate. Skip this version of the input.
+                    log::warn!("{}: OCR'd, but {e}", input.display());
+                    details.warning = Some(e.clone());
+                    if let Some(fp) = fp {
+                        self.failed.insert(input.to_owned(), fp);
+                        if let Err(e) = self.db.block(input, fp.0, fp.1, &e) {
+                            log::error!("cannot record blocked file: {e:#}");
+                        }
+                    }
+                }
                 let report = details.report.as_ref();
                 log::info!(
                     "{} -> {} ({} of {} pages OCR'd in {:.0} s)",
@@ -593,7 +622,7 @@ impl Daemon {
                     log::info!("{} changed during processing; it will be processed again", input.display());
                 } else {
                     let failed_dir = folder.input.join(FAILED_DIR);
-                    match move_unique(input, &failed_dir) {
+                    match fsutil::move_unique(input, &failed_dir) {
                         Ok(to) => details.original_moved_to = Some(to.display().to_string()),
                         Err(me) => {
                             log::error!("cannot move {} to {}: {me:#}", input.display(), failed_dir.display());
@@ -617,17 +646,9 @@ impl Daemon {
         }
     }
 
-    fn run_job(
-        &self,
-        id: i64,
-        folder: &Folder,
-        input: &Path,
-        workdir: &Path,
-        details: &mut Details,
-    ) -> Result<PathBuf> {
+    fn run_job(&self, id: i64, folder: &Folder, input: &Path, workdir: &Path, details: &mut Details) -> Result<Done> {
         let pool = self.pool.as_ref().context("OCR engine unavailable")?;
-        let meta = fs::metadata(input)?;
-        let bytes = fs::read(input).with_context(|| format!("reading {}", input.display()))?;
+        let (bytes, meta) = fsutil::read_regular(input, fsutil::MAX_INPUT)?;
         // The spec allows junk before the header, within the first 1024 bytes.
         if !bytes[..bytes.len().min(1024)].windows(5).any(|w| w == b"%PDF-") {
             bail!("not a PDF file");
@@ -659,11 +680,8 @@ impl Daemon {
         log::info!("arrival time {when} from the {source}");
         details.arrival = Some(format!("{when}, from the {source}"));
         let texts: Vec<&str> = report.pages.iter().map(|p| p.text.as_str()).collect();
-        let mut words = std::collections::BTreeMap::new();
-        for (l, n) in report.pages.iter().flat_map(|p| &p.languages) {
-            *words.entry(l.clone()).or_insert(0) += n;
-        }
-        let document = match dates::find(&texts, &words, &self.config.date_labels, Date::local(SystemTime::now())) {
+        let today = Date::local(SystemTime::now());
+        let document = match dates::find(&texts, &report.word_counts(), &self.config.date_labels, today) {
             Some((date, found)) => {
                 log::info!("document date {} ({})", found.date, found.reason);
                 details.document_date = Some(found);
@@ -674,7 +692,8 @@ impl Daemon {
                 None
             }
         };
-        let stem = file_name.strip_suffix(".pdf").or_else(|| file_name.strip_suffix(".PDF")).unwrap_or(&file_name);
+        // Candidates end in ".pdf" in any case (see is_candidate_name).
+        let stem = &file_name[..file_name.len() - 4];
         let ctx = template::Context { arrival, document, name: stem };
         let out_dir = template::expand(&folder.output, &ctx)?;
         let name = match &folder.name {
@@ -682,89 +701,44 @@ impl Daemon {
             None => file_name.clone(),
         };
         let name = OsStr::new(&name);
-        fs::create_dir_all(&out_dir).with_context(|| format!("creating {}", out_dir.display()))?;
-        let tmp = out_dir.join(format!(".{}.t4d-{id}.tmp", name.to_string_lossy()));
+        fsutil::ensure_dir(&out_dir)?;
+        if self.is_input_folder(&out_dir) {
+            // The output would be picked up again, endlessly.
+            bail!("output folder {} is an input folder", out_dir.display());
+        }
+        let tmp = fsutil::temp_name(&out_dir, name);
         details.temp_output = Some(tmp.display().to_string());
         self.db.update(id, details)?;
         {
-            let mut f = fs::File::create(&tmp).with_context(|| format!("creating {}", tmp.display()))?;
+            let mut f = fsutil::create_new_file(&tmp)?;
             f.write_all(&out)?;
             // Keep the scan's timestamp, so sorting by date still works.
             f.set_modified(meta.modified()?)?;
             f.sync_all()?;
         }
-        let output = link_unique(&tmp, &out_dir, name)?;
+        let output = fsutil::link_unique(&tmp, &out_dir, name)?;
         let _ = fs::remove_file(&tmp);
         details.temp_output = None;
 
-        match folder.original {
-            Original::Delete => fs::remove_file(input).with_context(|| format!("removing {}", input.display()))?,
-            Original::Backup => {
-                let dir = folder.backup.as_ref().context("no backup folder configured")?;
-                let to = move_unique(input, &template::expand(dir, &ctx)?)?;
-                details.original_moved_to = Some(to.display().to_string());
-            }
-        }
-        Ok(output)
+        let original = match folder.original {
+            Original::Delete => fs::remove_file(input).with_context(|| format!("removing {}", input.display())),
+            Original::Backup => folder
+                .backup
+                .as_ref()
+                .context("no backup folder configured")
+                .and_then(|dir| fsutil::move_unique(input, &template::expand(dir, &ctx)?))
+                .map(|to| details.original_moved_to = Some(to.display().to_string())),
+        };
+        let original_error = original.err().map(|e| format!("the original could not be moved or removed: {e:#}"));
+        Ok(Done { output, original_error })
     }
-}
 
-/// Candidate names "x.pdf", "x (1).pdf", "x (2).pdf", ...
-fn unique_names(name: &OsStr) -> impl Iterator<Item = String> {
-    let name = name.to_string_lossy().into_owned();
-    let (stem, ext) = match name.rfind('.') {
-        Some(i) if i > 0 => (name[..i].to_owned(), name[i..].to_owned()),
-        _ => (name.clone(), String::new()),
-    };
-    std::iter::once(name).chain((1..1000).map(move |i| format!("{stem} ({i}){ext}")))
-}
-
-/// Hard-links `tmp` into `dir` under the first free variant of `name`.
-/// Linking fails if the target exists, so we never overwrite a file.
-fn link_unique(tmp: &Path, dir: &Path, name: &OsStr) -> Result<PathBuf> {
-    for n in unique_names(name) {
-        let target = dir.join(n);
-        match fs::hard_link(tmp, &target) {
-            Ok(()) => return Ok(target),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e).with_context(|| format!("creating {}", target.display())),
-        }
+    /// Whether `dir` is the input folder of an enabled folder setting.
+    fn is_input_folder(&self, dir: &Path) -> bool {
+        let real = |p: &Path| fs::canonicalize(p).unwrap_or_else(|_| p.to_owned());
+        let dir = real(dir);
+        self.config.folders.iter().any(|f| f.enabled && real(&f.input) == dir)
     }
-    bail!("no free file name for {} in {}", name.to_string_lossy(), dir.display())
-}
-
-/// Moves `path` into `dir` without overwriting, creating `dir` if needed.
-pub fn move_unique(path: &Path, dir: &Path) -> Result<PathBuf> {
-    fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
-    let name = path.file_name().context("no file name")?;
-    for n in unique_names(name) {
-        let target = dir.join(n);
-        // Link + unlink is a no-clobber rename. It fails across shares
-        // (different subvolumes), where we fall back to copying.
-        match fs::hard_link(path, &target) {
-            Ok(()) => {
-                fs::remove_file(path).with_context(|| format!("removing {}", path.display()))?;
-                return Ok(target);
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) if e.raw_os_error() == Some(libc::EXDEV) => {
-                let mut f = fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&target)
-                    .with_context(|| format!("creating {}", target.display()))?;
-                let copied = std::io::copy(&mut fs::File::open(path)?, &mut f).and_then(|_| f.sync_all());
-                if let Err(e) = copied {
-                    let _ = fs::remove_file(&target);
-                    return Err(e).with_context(|| format!("copying to {}", target.display()));
-                }
-                fs::remove_file(path).with_context(|| format!("removing {}", path.display()))?;
-                return Ok(target);
-            }
-            Err(e) => return Err(e).with_context(|| format!("moving to {}", target.display())),
-        }
-    }
-    bail!("no free file name for {} in {}", name.to_string_lossy(), dir.display())
 }
 
 #[cfg(test)]
@@ -777,24 +751,5 @@ mod tests {
         assert!(!is_candidate_name(OsStr::new(".scan.pdf.t4d-1.tmp")));
         assert!(!is_candidate_name(OsStr::new("@eaDir")));
         assert!(!is_candidate_name(OsStr::new("notes.txt")));
-    }
-
-    #[test]
-    fn unique() {
-        let names: Vec<_> = unique_names(OsStr::new("a.pdf")).take(3).collect();
-        assert_eq!(names, ["a.pdf", "a (1).pdf", "a (2).pdf"]);
-        let dir = std::env::temp_dir().join(format!("t4d-unique-{}", std::process::id()));
-        fs::create_dir_all(&dir).unwrap();
-        let src = dir.join("src");
-        fs::write(&src, b"x").unwrap();
-        let out = dir.join("out");
-        fs::create_dir_all(&out).unwrap();
-        fs::write(out.join("a.pdf"), b"old").unwrap();
-        let got = link_unique(&src, &out, OsStr::new("a.pdf")).unwrap();
-        assert_eq!(got, out.join("a (1).pdf"));
-        assert_eq!(fs::read(out.join("a.pdf")).unwrap(), b"old");
-        let moved = move_unique(&src, &dir.join("bak")).unwrap();
-        assert!(!src.exists() && moved.exists());
-        let _ = fs::remove_dir_all(&dir);
     }
 }

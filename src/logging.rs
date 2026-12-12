@@ -119,7 +119,10 @@ impl Log for Logger {
         if !self.enabled(r.metadata()) {
             return;
         }
-        let line = format!("{} {:<5} {}\n", timestamp(), r.level(), r.args());
+        // Messages contain file names and PDF-derived text; escape control
+        // characters so they can't forge lines in the log view.
+        let msg = escape_controls(&r.args().to_string());
+        let line = format!("{} {:<5} {msg}\n", timestamp(), r.level());
         if level_value(r.level()) <= self.stderr_level.load(Ordering::Relaxed) {
             match self.file.lock().unwrap().as_mut() {
                 Some(f) => f.write(line.as_bytes()),
@@ -138,6 +141,19 @@ impl Log for Logger {
     }
 
     fn flush(&self) {}
+}
+
+/// `s` with control characters (newlines, escape sequences) escaped.
+fn escape_controls(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c.is_control() {
+            out.extend(c.escape_default());
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// UTC timestamp like 2026-12-12T17:03:12.123Z, without a date crate.
@@ -191,6 +207,11 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"cd\n");
         assert_eq!(std::fs::metadata(dir.join("daemon.log.1")).unwrap().len(), MAX_FILE);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn escapes_controls() {
+        assert_eq!(escape_controls("a\nb\u{1b}[31mc ö"), "a\\nb\\u{1b}[31mc ö");
     }
 
     #[test]

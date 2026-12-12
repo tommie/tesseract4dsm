@@ -62,12 +62,21 @@ pub fn run(paths: &Paths) -> Result<()> {
 }
 
 fn handle(paths: &Paths) -> Result<Value, HttpError> {
+    // Defense in depth against cross-site requests: DSM's authenticate.cgi
+    // checks this token only when its CSRF protection is on, and a JSON body
+    // can't be sent cross-site without a CORS preflight (unlike a form).
+    let method = std::env::var("REQUEST_METHOD").unwrap_or_default();
+    if std::env::var("HTTP_X_SYNO_TOKEN").unwrap_or_default().is_empty() {
+        return Err(HttpError(401, "missing X-SYNO-TOKEN header".into()));
+    }
+    if method == "POST" && !std::env::var("CONTENT_TYPE").unwrap_or_default().starts_with("application/json") {
+        return Err(HttpError(400, "expected a JSON request body".into()));
+    }
     let user = authenticate()?;
     if !is_admin(&user)? {
         return Err(HttpError(403, format!("{user} is not an administrator")));
     }
 
-    let method = std::env::var("REQUEST_METHOD").unwrap_or_default();
     let query = std::env::var("QUERY_STRING").unwrap_or_default();
     let params: BTreeMap<&str, &str> = query.split('&').filter_map(|kv| kv.split_once('=')).collect();
     let action = params.get("action").copied().unwrap_or("");
@@ -177,9 +186,9 @@ fn retry(paths: &Paths, id: i64) -> Result<Value, HttpError> {
     // (interrupted, or blocked because it couldn't be moved).
     let moved = job.details.original_moved_to.as_ref().map(PathBuf::from);
     let path = match moved.filter(|p| p.starts_with(input_dir.join(FAILED_DIR))) {
-        Some(p) if p.is_file() => crate::daemon::move_unique(&p, input_dir)?,
+        Some(p) if is_regular(&p) => crate::fsutil::move_unique(&p, input_dir)?,
         Some(p) => return Err(HttpError(400, format!("{} no longer exists", p.display()))),
-        None if input.is_file() => input,
+        None if is_regular(&input) => input,
         None => return Err(HttpError(400, format!("{} no longer exists", input.display()))),
     };
     db.unblock(&path)?;
@@ -188,6 +197,11 @@ fn retry(paths: &Paths, id: i64) -> Result<Value, HttpError> {
     let trigger = paths.config.with_file_name(RESCAN_TRIGGER);
     std::fs::write(&trigger, b"").with_context(|| format!("writing {}", trigger.display()))?;
     Ok(json!({ "path": path }))
+}
+
+/// A regular file, not following symlinks (see fsutil).
+fn is_regular(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file())
 }
 
 fn installed_languages(tessdata: &Path) -> Result<Vec<String>> {

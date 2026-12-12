@@ -65,7 +65,7 @@ export interface Status {
   state: {
     version: string
     engine_error: string | null
-    folders: { input: string; error: string | null }[]
+    folders: { input: string; enabled: boolean; error: string | null }[]
     pending: { path: string; settled: boolean }[]
     models_in_use: ModelSet
     models_download: { models: ModelSet; language: string; index: number; total: number } | null
@@ -92,11 +92,12 @@ async function call<T>(method: 'GET' | 'POST', action: string, body?: unknown): 
   const headers: Record<string, string> = {}
   const token = synoToken()
   if (token) headers['X-SYNO-TOKEN'] = token
-  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  // The API requires JSON for every POST (a guard against cross-site forms).
+  if (method === 'POST') headers['Content-Type'] = 'application/json'
   const res = await fetch(`${API}?action=${action}`, {
     method,
     headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: method === 'POST' ? JSON.stringify(body ?? {}) : undefined,
     credentials: 'same-origin',
   })
   const text = await res.text()

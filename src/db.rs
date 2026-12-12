@@ -59,6 +59,9 @@ pub struct Details {
     pub document_date: Option<crate::dates::Found>,
     /// The arrival time used for placeholders and where it came from.
     pub arrival: Option<String>,
+    /// A problem that didn't fail the job (e.g. the original couldn't be
+    /// moved away after the output was written).
+    pub warning: Option<String>,
     /// Set when the daemon was stopped (package stop or upgrade) during the
     /// job, as opposed to crashing.
     pub stopped: Option<bool>,

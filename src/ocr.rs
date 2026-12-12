@@ -210,6 +210,15 @@ pub struct PreviousOcr {
 }
 
 impl DocReport {
+    /// Recognized words per language over all pages.
+    pub fn word_counts(&self) -> BTreeMap<String, usize> {
+        let mut words = BTreeMap::new();
+        for (l, n) in self.pages.iter().flat_map(|p| &p.languages) {
+            *words.entry(l.clone()).or_insert(0) += n;
+        }
+        words
+    }
+
     pub fn ocr_pages(&self) -> usize {
         self.pages.iter().filter(|p| p.skipped.is_none()).count()
     }

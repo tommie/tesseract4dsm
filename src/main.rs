@@ -4,6 +4,7 @@ mod config;
 mod daemon;
 mod dates;
 mod db;
+mod fsutil;
 mod image;
 mod logging;
 mod models;
@@ -62,6 +63,7 @@ fn cmd_daemon(args: Vec<String>) -> Result<()> {
         logging::set_file(log.clone()).with_context(|| format!("opening {}", log.display()))?;
     }
     let workdir = a.remove("tmp").unwrap_or_else(|| var.join("tmp"));
+    lower_priority();
     daemon::exit_on_signals(var.join("jobs.sqlite"))?;
     let mut d = daemon::Daemon::new(daemon::Paths {
         config: var.join("config.json"),
@@ -72,6 +74,24 @@ fn cmd_daemon(args: Vec<String>) -> Result<()> {
         workdir,
     })?;
     d.run()
+}
+
+/// Makes OCR yield to interactive use of the NAS (file sharing, DSM, media
+/// servers): nice 10 and the lowest best-effort I/O priority. Called before
+/// any threads are spawned, since Linux applies both per thread and new
+/// threads inherit them. Failure only costs responsiveness, so it's logged.
+fn lower_priority() {
+    const NICE: libc::c_int = 10;
+    // ioprio_set(IOPRIO_WHO_PROCESS, self, IOPRIO_CLASS_BE << 13 | 7); libc
+    // has no wrapper. DSM's disks use CFQ, which honors it.
+    const IOPRIO_WHO_PROCESS: libc::c_long = 1;
+    const IOPRIO_BE_LOWEST: libc::c_long = (2 << 13) | 7;
+    if unsafe { libc::setpriority(libc::PRIO_PROCESS, 0, NICE) } != 0 {
+        log::warn!("cannot lower CPU priority: {}", std::io::Error::last_os_error());
+    }
+    if unsafe { libc::syscall(libc::SYS_ioprio_set, IOPRIO_WHO_PROCESS, 0, IOPRIO_BE_LOWEST) } != 0 {
+        log::warn!("cannot lower I/O priority: {}", std::io::Error::last_os_error());
+    }
 }
 
 fn cmd_cgi(args: Vec<String>) -> Result<()> {
@@ -129,12 +149,8 @@ fn cmd_ocr(args: Vec<String>) -> Result<()> {
     }
     println!("{}", serde_json::to_string_pretty(&report)?);
     let texts: Vec<&str> = report.pages.iter().map(|p| p.text.as_str()).collect();
-    let mut words = std::collections::BTreeMap::new();
-    for (l, n) in report.pages.iter().flat_map(|p| &p.languages) {
-        *words.entry(l.clone()).or_insert(0) += n;
-    }
     let today = template::Date::local(std::time::SystemTime::now());
-    match dates::find(&texts, &words, &dates::default_labels(), today) {
+    match dates::find(&texts, &report.word_counts(), &dates::default_labels(), today) {
         Some((_, f)) => eprintln!("document date: {} ({})", f.date, f.reason),
         None => eprintln!("document date: none found"),
     }

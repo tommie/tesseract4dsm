@@ -102,6 +102,9 @@ impl Config {
                 for (lang, labels) in crate::dates::default_labels() {
                     c.date_labels.entry(lang).or_insert(labels);
                 }
+                // Language codes become download URLs and file names; check
+                // them even though the UI validates before saving.
+                c.check_language_codes().with_context(|| format!("in {}", path.display()))?;
                 Ok(c)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
@@ -120,7 +123,7 @@ impl Config {
 
     /// Checks the config for mistakes the UI should report. `tessdata` is
     /// used to check that languages are installed.
-    pub fn validate(&self, tessdata: &Path) -> Result<()> {
+    fn check_language_codes(&self) -> Result<()> {
         if self.languages.is_empty() {
             bail!("at least one language is required");
         }
@@ -128,6 +131,13 @@ impl Config {
             if lang.is_empty() || !lang.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
                 bail!("invalid language code {lang:?}");
             }
+        }
+        Ok(())
+    }
+
+    pub fn validate(&self, tessdata: &Path) -> Result<()> {
+        self.check_language_codes()?;
+        for lang in self.languages.split('+') {
             if !tessdata.join(format!("{lang}.traineddata")).is_file() {
                 bail!("language {lang:?} is not installed");
             }
@@ -154,6 +164,10 @@ impl Config {
             }
             if let Some(b) = &f.backup {
                 crate::template::validate(b).map_err(|e| anyhow::anyhow!("folder {n}: backup: {e}"))?;
+            }
+            if self.folders[..i].iter().any(|o| o.input == f.input) {
+                // Both would watch the same folder with different settings.
+                bail!("folder {n}: the input folder is used twice");
             }
             if f.input == f.output {
                 // The output would be picked up as new input.
