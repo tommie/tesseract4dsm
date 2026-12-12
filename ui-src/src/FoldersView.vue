@@ -74,6 +74,9 @@ function remove() {
         </button>
 
         <div v-if="selected === i" class="editor">
+          <!-- Enable comes first, as in Control Panel's forms. -->
+          <label class="check enable"><input v-model="f.enabled" type="checkbox" /> Enabled</label>
+
           <label :for="`in-${i}`">Input</label>
           <div class="path">
             <input :id="`in-${i}`" v-model="f.input" type="text" placeholder="/volume1/documents/incoming" />
@@ -133,9 +136,6 @@ function remove() {
               Select
             </button>
           </div>
-
-          <span></span>
-          <label class="check"><input v-model="f.enabled" type="checkbox" /> Enabled</label>
         </div>
       </div>
     </div>
@@ -254,9 +254,10 @@ function remove() {
   gap: 6px;
 }
 
-/* In the field column, the box aligns with the fields instead of hanging. */
-.editor .check {
-  margin-left: 0;
+/* Spans the row; the box hangs in the margin so "Enabled" aligns with the
+   field labels. */
+.enable {
+  grid-column: 1 / -1;
 }
 
 .note {
