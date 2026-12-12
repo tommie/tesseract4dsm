@@ -78,6 +78,15 @@ async function refresh() {
 // and a job's progress changes every ~10-40 s (one page).
 usePolling(refresh, 3000)
 
+// Why nothing will be processed, when that's by choice rather than a fault.
+const idleReason = computed(() => {
+  const st = status.value
+  if (!st?.running || !st.state) return null
+  if (!st.state.folders.length) return 'No folders are set up yet. Add one under Folders.'
+  if (!st.state.folders.some((f) => f.enabled !== false)) return 'All folders are disabled. Enable one under Folders.'
+  return null
+})
+
 const problems = computed(() => {
   const s = status.value
   if (!s) return []
@@ -133,15 +142,13 @@ const statusLabel: Record<Job['status'], string> = {
       <StatusIcon status="failed" />
       <span>{{ p }}</span>
     </div>
-    <p v-if="status.running && status.state && !status.state.folders.length" class="muted">
-      No folders are set up yet. Add one under Folders.
-    </p>
-    <p
-      v-else-if="status.running && status.state && !status.state.folders.some((f) => f.enabled !== false)"
-      class="muted"
-    >
-      All folders are disabled. Enable one under Folders.
-    </p>
+    <div v-if="idleReason" class="notice" role="status">
+      <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+        <circle cx="12" cy="12" r="10" />
+        <path d="M12 16v-5M12 8h.01" />
+      </svg>
+      <span>{{ idleReason }}</span>
+    </div>
 
     <template v-if="current">
       <h2>Processing</h2>
@@ -285,6 +292,28 @@ const statusLabel: Record<Job['status'], string> = {
 
 .more {
   margin-top: 8px;
+}
+
+/* Information, not a fault: like .alert, in the accent color. */
+.notice {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  margin: 16px 0;
+  padding: 10px 12px;
+  border: 1px solid rgba(5, 127, 235, 0.25);
+  border-left: 3px solid var(--accent);
+  border-radius: 3px;
+  background: rgba(5, 127, 235, 0.06);
+}
+
+.notice svg {
+  flex: none;
+  margin-top: 1px;
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  stroke-linecap: round;
 }
 
 .alert {
