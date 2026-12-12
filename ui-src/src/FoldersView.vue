@@ -117,7 +117,7 @@ function removeFolder(f: Folder) {
 <style scoped>
 .folder {
   display: grid;
-  grid-template-columns: max-content 1fr;
+  grid-template-columns: 152px 1fr;
   gap: 8px 12px;
   align-items: center;
   padding: 12px 0;
@@ -142,15 +142,5 @@ function removeFolder(f: Folder) {
   display: flex;
   justify-content: space-between;
   align-items: center;
-}
-
-.check {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.check input {
-  margin: 0;
 }
 </style>

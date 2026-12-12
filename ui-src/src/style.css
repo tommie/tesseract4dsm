@@ -1,10 +1,13 @@
-/* Close to DSM 7's own look, since this page lives inside a DSM window. */
+/* DSM 7's own look (values measured in Control Panel), since this page
+   lives inside a DSM window. */
 :root {
-  --text: #2b3a4a;
-  --muted: #6b7785;
-  --line: #e3e7ec;
+  --text: #414b55;
+  --muted: rgba(65, 75, 85, 0.6);
+  --line: rgba(198, 212, 224, 0.6);
+  --field-border: rgba(198, 212, 224, 0.9);
+  --button: rgba(198, 212, 224, 0.4);
   --bg: #ffffff;
-  --accent: #0086e5;
+  --accent: #057feb;
   --error: #d6403a;
   --warn: #c77a00;
   font-family: Verdana, Arial, Helvetica, sans-serif;
@@ -17,10 +20,14 @@ body {
   margin: 0;
 }
 
+/* Section headings, like DSM's fieldset titles. */
 h2 {
   font-size: 15px;
-  font-weight: bold;
-  margin: 20px 0 8px;
+  font-weight: normal;
+  line-height: 28px;
+  color: var(--accent);
+  margin: 16px 0 10px;
+  border-bottom: 1px dashed var(--field-border);
 }
 
 table {
@@ -45,9 +52,21 @@ input[type='text'],
 input[type='number'],
 select {
   font: inherit;
-  padding: 4px 6px;
-  border: 1px solid #c8d0d8;
-  border-radius: 3px;
+  color: var(--text);
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--field-border);
+  border-radius: 4px;
+  background: #fff;
+  box-sizing: border-box;
+}
+
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+  margin: 0;
 }
 
 input[type='text'] {
@@ -57,18 +76,47 @@ input[type='text'] {
 
 button {
   font: inherit;
-  padding: 5px 14px;
-  border: 1px solid #c8d0d8;
+  height: 26px;
+  padding: 0 13px;
+  border: none;
   border-radius: 3px;
-  background: #f5f7f9;
+  background: var(--button);
   color: var(--text);
   cursor: pointer;
 }
 
+/* Form footer buttons (Reset/Apply) are pills in DSM. */
+button.pill {
+  border-radius: 100px;
+  min-width: 78px;
+}
+
 button.primary {
   background: var(--accent);
-  border-color: var(--accent);
   color: #fff;
+}
+
+/* A checkbox or radio with its label, as DSM lays them out. */
+.check {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 28px;
+}
+
+/* Several checkboxes form one group, before the other fields. */
+.checks {
+  display: grid;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+
+/* Label column + field column, DSM's 152px label width. */
+.fields {
+  display: grid;
+  grid-template-columns: 152px max-content;
+  gap: 8px 16px;
+  align-items: center;
 }
 
 button:disabled {

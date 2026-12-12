@@ -168,17 +168,19 @@ const available = computed(() =>
     </p>
 
     <h2>Processing</h2>
-    <div class="fields">
+    <div class="checks">
       <label class="check"><input v-model="config.rotate_pages" type="checkbox" /> Adjust page orientation</label>
+      <label class="check">
+        <input v-model="config.debug_logging" type="checkbox" /> Detailed logging (each page's handling and timing)
+      </label>
+    </div>
+    <div class="fields">
       <label for="threads">Pages processed in parallel</label>
       <input id="threads" v-model.number="config.threads" type="number" min="1" max="16" />
       <label for="settle">Wait until unchanged for</label>
       <DurationInput id="settle" v-model="config.settle_seconds" label="Wait until unchanged for" />
       <label for="rescan">Rescan folders every</label>
       <DurationInput id="rescan" v-model="config.rescan_seconds" label="Rescan folders every" />
-      <label class="check">
-        <input v-model="config.debug_logging" type="checkbox" /> Detailed logging (each page's handling and timing)
-      </label>
     </div>
 
     <SaveBar />
@@ -205,13 +207,11 @@ const available = computed(() =>
 }
 
 .tag {
-  padding: 3px 10px;
-  border-radius: 12px;
+  border-radius: 100px;
 }
 
 .tag.used {
-  background: #e6f3fd;
-  border-color: var(--accent);
+  background: rgba(5, 127, 235, 0.12);
   color: var(--accent);
 }
 
@@ -221,31 +221,7 @@ const available = computed(() =>
 
 .models {
   display: grid;
-  gap: 6px;
-}
-
-.check {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.fields .check {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-.fields .check input {
-  margin: 0;
-}
-
-.fields {
-  display: grid;
-  grid-template-columns: max-content max-content;
-  gap: 8px 16px;
-  align-items: center;
+  gap: 2px;
 }
 
 .fields input[type='number'] {

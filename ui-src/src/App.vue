@@ -24,18 +24,24 @@ const tab = ref<'status' | 'folders' | 'settings' | 'log'>('status')
 </template>
 
 <style scoped>
+/* DSM's tab strip: small bold labels, the active one blue and underlined. */
 nav {
   display: flex;
+  gap: 8px;
   border-bottom: 1px solid var(--line);
-  padding: 0 16px;
+  padding: 4px 16px 0;
 }
 
 nav button {
+  height: auto;
   border: none;
   border-bottom: 2px solid transparent;
   border-radius: 0;
   background: none;
-  padding: 10px 14px;
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: bold;
+  line-height: 30px;
 }
 
 nav button.active {
@@ -44,6 +50,6 @@ nav button.active {
 }
 
 main {
-  padding: 4px 16px 16px;
+  padding: 0 16px 16px;
 }
 </style>

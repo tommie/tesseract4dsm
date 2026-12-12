@@ -40,7 +40,14 @@ async function save() {
   }
 }
 
+/** Discards unsaved changes by reloading the saved config. */
+async function reset() {
+  saved.value = false
+  error.value = null
+  await load()
+}
+
 export function useConfig() {
   loading ??= load()
-  return { config, installed, error, saved, saving, save }
+  return { config, installed, error, saved, saving, save, reset }
 }
