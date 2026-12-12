@@ -33,7 +33,9 @@ Settings › OCR models chooses between Tesseract's `tessdata_fast` (bundled),
 `tessdata` ("Standard") and `tessdata_best`. The latter two are downloaded
 on demand for the selected languages from the tesseract-ocr GitHub
 repositories into `/var/packages/tesseract4dsm/var/models/`, using DSM's
-curl; OCR uses the fast models until the download completes.
+curl; OCR uses the fast models until the download completes. Downloaded
+model files not used for 400 days are deleted (their mtime records the
+last use, refreshed daily while in use).
 
 ## Failures and debugging
 

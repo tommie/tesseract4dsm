@@ -98,6 +98,8 @@ pub struct Daemon {
     state: State,
     last_scan: Option<Instant>,
     download: Option<Receiver<Event>>,
+    /// When models were last marked used and unused ones pruned.
+    last_model_upkeep: Option<Instant>,
 }
 
 fn is_candidate_name(name: &OsStr) -> bool {
@@ -184,6 +186,7 @@ impl Daemon {
             },
             last_scan: None,
             download: None,
+            last_model_upkeep: None,
         };
         d.apply_config(config);
         Ok(d)
@@ -302,6 +305,30 @@ impl Daemon {
         self.write_state();
     }
 
+    /// Daily: marks the models in use, and deletes downloaded ones unused
+    /// for `models::PRUNE_AFTER`.
+    fn model_upkeep(&mut self) {
+        if self.last_model_upkeep.is_some_and(|t| t.elapsed() < Duration::from_secs(86400)) {
+            return;
+        }
+        self.last_model_upkeep = Some(Instant::now());
+        let mut keep = Vec::new();
+        if let Some(pool) = &self.pool
+            && pool.config.tessdata != self.paths.tessdata
+        {
+            models::mark_used(&pool.config.tessdata, &pool.config.languages);
+            keep.extend(
+                pool.config.languages.split('+').map(|l| pool.config.tessdata.join(format!("{l}.traineddata"))),
+            );
+        }
+        // Wanted models count as used even before they are complete.
+        let wanted = self.config.models.dir(&self.paths.tessdata, &self.paths.models);
+        keep.extend(self.config.languages.split('+').map(|l| wanted.join(format!("{l}.traineddata"))));
+        if self.download.is_none() {
+            models::prune(&self.paths.models, &keep, models::PRUNE_AFTER);
+        }
+    }
+
     /// Handles news from a running model download.
     fn poll_download(&mut self) {
         let Some(rx) = &self.download else { return };
@@ -369,6 +396,7 @@ impl Daemon {
                 self.read_events(&mut buf)?;
             }
             self.poll_download();
+            self.model_upkeep();
             self.process_settled();
         }
     }

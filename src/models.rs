@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
@@ -44,6 +45,61 @@ impl ModelSet {
 /// Languages of `languages` ("swe+eng") without a model file in `dir`.
 pub fn missing(dir: &Path, languages: &str) -> Vec<String> {
     languages.split('+').filter(|l| !dir.join(format!("{l}.traineddata")).is_file()).map(str::to_owned).collect()
+}
+
+/// Downloaded model files unused this long are deleted, to not keep
+/// tens of megabytes for a set or language tried once.
+pub const PRUNE_AFTER: Duration = Duration::from_secs(400 * 86400);
+
+/// Marks the models in `dir` used for `languages` as used now. Their mtime
+/// is the "last used" time, since downloads are never modified.
+pub fn mark_used(dir: &Path, languages: &str) {
+    for lang in languages.split('+') {
+        let path = dir.join(format!("{lang}.traineddata"));
+        let r = std::fs::File::options().append(true).open(&path).and_then(|f| f.set_modified(SystemTime::now()));
+        if let Err(e) = r {
+            log::warn!("cannot mark {} as used: {e}", path.display());
+        }
+    }
+}
+
+/// Deletes downloaded model files (under `downloads`) not used within
+/// `max_age`, except those in `keep`, and removes sets left without models.
+/// Returns the deleted model files.
+pub fn prune(downloads: &Path, keep: &[PathBuf], max_age: Duration) -> Vec<PathBuf> {
+    let mut removed = Vec::new();
+    let Ok(sets) = std::fs::read_dir(downloads) else { return removed };
+    for set in sets.flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
+        let Ok(files) = std::fs::read_dir(&set) else { continue };
+        let mut remaining = 0;
+        for path in files.flatten().map(|e| e.path()) {
+            if path.extension().is_none_or(|e| e != "traineddata") {
+                continue;
+            }
+            // osd is a symlink to the bundled model; not ours to delete.
+            let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+            if !meta.is_file() {
+                continue;
+            }
+            let age = meta.modified().ok().and_then(|m| m.elapsed().ok()).unwrap_or_default();
+            if age < max_age || keep.contains(&path) {
+                remaining += 1;
+            } else if let Err(e) = std::fs::remove_file(&path) {
+                log::warn!("cannot remove unused model {}: {e}", path.display());
+                remaining += 1;
+            } else {
+                log::info!("removed {}, unused for {} days", path.display(), age.as_secs() / 86400);
+                removed.push(path);
+            }
+        }
+        if remaining == 0 {
+            match std::fs::remove_dir_all(&set) {
+                Ok(()) => log::info!("removed unused model set {}", set.display()),
+                Err(e) => log::warn!("cannot remove {}: {e}", set.display()),
+            }
+        }
+    }
+    removed
 }
 
 /// Progress reported by a download.
@@ -135,6 +191,40 @@ mod tests {
         std::fs::create_dir_all(&bundled).unwrap();
         std::fs::write(bundled.join("eng.traineddata"), b"").unwrap();
         assert_eq!(missing(&bundled, "eng+swe"), vec!["swe"]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn prune_unused() {
+        let base = std::env::temp_dir().join(format!("t4d-prune-test-{}", std::process::id()));
+        let (old_set, used_set) = (base.join("tessdata_best"), base.join("tessdata"));
+        for d in [&old_set, &used_set] {
+            std::fs::create_dir_all(d).unwrap();
+            std::fs::write(d.join("MODELS"), b"x").unwrap();
+        }
+        let long_ago = SystemTime::now() - Duration::from_secs(500 * 86400);
+        let make = |p: PathBuf, old: bool| {
+            let f = std::fs::File::create(&p).unwrap();
+            if old {
+                f.set_modified(long_ago).unwrap();
+            }
+            p
+        };
+        let old_best = make(old_set.join("swe.traineddata"), true);
+        let old_kept = make(used_set.join("eng.traineddata"), true);
+        let old_std = make(used_set.join("deu.traineddata"), true);
+        let fresh_std = make(used_set.join("fra.traineddata"), false);
+        std::os::unix::fs::symlink("/nonexistent/osd.traineddata", used_set.join("osd.traineddata")).unwrap();
+
+        let mut removed = prune(&base, std::slice::from_ref(&old_kept), PRUNE_AFTER);
+        removed.sort();
+        assert_eq!(removed, vec![old_std, old_best]);
+        assert!(!old_set.exists(), "emptied set is removed");
+        assert!(old_kept.exists() && fresh_std.exists());
+
+        mark_used(&used_set, "eng");
+        let age = std::fs::metadata(&old_kept).unwrap().modified().unwrap().elapsed().unwrap();
+        assert!(age < Duration::from_secs(60));
         let _ = std::fs::remove_dir_all(&base);
     }
 }
