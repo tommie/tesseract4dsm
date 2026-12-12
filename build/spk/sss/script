@@ -1,0 +1,47 @@
+#!/bin/sh
+# Starts/stops the OCR daemon as a background process (SERVICE=script
+# builds). Runs as the package user (DSM 7 forbids root).
+
+PKG=tesseract4dsm
+DEST="${SYNOPKG_PKGDEST:-/var/packages/$PKG/target}"
+VAR="${SYNOPKG_PKGVAR:-/var/packages/$PKG/var}"
+PIDFILE="$VAR/daemon.pid"
+
+is_running() {
+    [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null
+}
+
+case "$1" in
+start)
+    is_running && exit 0
+    nohup "$DEST/bin/run-daemon" >/dev/null 2>&1 </dev/null &
+    echo $! >"$PIDFILE"
+    sleep 1
+    is_running || { tail -n 20 "$VAR/daemon.log" >&2; exit 1; }
+    ;;
+stop)
+    if is_running; then
+        pid=$(cat "$PIDFILE")
+        kill "$pid"
+        # A page in progress isn't interruptible; it's abandoned on SIGTERM
+        # and the job is marked interrupted on next start.
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 1
+        done
+        kill -9 "$pid" 2>/dev/null
+    fi
+    rm -f "$PIDFILE"
+    ;;
+status)
+    is_running && exit 0
+    exit 3
+    ;;
+log)
+    echo "$VAR/daemon.log"
+    ;;
+*)
+    exit 1
+    ;;
+esac
+exit 0

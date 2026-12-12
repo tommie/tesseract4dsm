@@ -1,0 +1,16 @@
+#!/bin/sh
+# Runs the daemon in the foreground, logging to the package log. Used by both
+# the systemd unit and the plain start-stop-status script. The daemon writes
+# and rotates the log itself; stderr (panics, early errors) is appended too.
+
+PKG=tesseract4dsm
+DEST="${SYNOPKG_PKGDEST:-/var/packages/$PKG/target}"
+VAR="${SYNOPKG_PKGVAR:-/var/packages/$PKG/var}"
+# DSM 7 links tmp to /volume1/@apptemp/<pkg>; fall back to var if missing.
+TMP="/var/packages/$PKG/tmp"
+[ -d "$TMP" ] && [ -w "$TMP" ] || TMP="$VAR/tmp"
+LOG="$VAR/daemon.log"
+
+export RUST_LOG="${RUST_LOG:-info}"
+exec "$DEST/bin/tesseract4dsm" daemon --var "$VAR" --tmp "$TMP" --tessdata "$DEST/share/tessdata" \
+    --log "$LOG" >>"$LOG" 2>&1 </dev/null

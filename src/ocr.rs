@@ -1,0 +1,269 @@
+//! The OCR pipeline: classify pages, OCR image pages on a worker pool, graft.
+//!
+//! Parallelism is per page rather than per document: a typical scan is a
+//! single multi-page PDF, and on the DS1513+ one page takes ~40 s on one
+//! thread, while 2-4 threads give near-linear throughput gains.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Instant;
+
+use anyhow::{Context, Result, anyhow, bail};
+use lopdf::Document;
+
+use crate::image::EncodedImage;
+use crate::pdf::{self, ImagePage, Matrix, OcrPage, PageKind};
+use crate::tess::{self, Engine, PdfRenderer};
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct EngineConfig {
+    pub tessdata: PathBuf,
+    pub languages: String,
+    pub detect_orientation: bool,
+    pub threads: usize,
+}
+
+struct Task {
+    image: EncodedImage,
+    dpi: u32,
+    /// Tesseract appends ".pdf".
+    outputbase: PathBuf,
+    reply: Sender<Result<PageOutcome>>,
+    index: usize,
+    /// 1-based page number, for logs and errors.
+    page: u32,
+    /// Set when another page of the same document failed.
+    cancelled: Arc<AtomicBool>,
+}
+
+struct PageOutcome {
+    index: usize,
+    rotate_cw: Option<u32>,
+    mean_conf: i32,
+    chars: usize,
+}
+
+/// A fixed set of threads, each owning one Tesseract engine.
+pub struct Pool {
+    tx: Option<Sender<Task>>,
+    threads: Vec<thread::JoinHandle<()>>,
+    pub config: EngineConfig,
+}
+
+impl Pool {
+    /// Starts the workers. Fails if any engine fails to initialize (missing
+    /// traineddata), so configuration errors surface immediately.
+    pub fn new(config: EngineConfig) -> Result<Self> {
+        let (tx, rx) = mpsc::channel::<Task>();
+        let rx = Arc::new(Mutex::new(rx));
+        let mut threads = Vec::new();
+        let (ready_tx, ready_rx) = mpsc::channel::<Result<()>>();
+        let n = config.threads.max(1);
+        tess::quiet_leptonica(|| -> Result<Self> {
+            for i in 0..n {
+                let rx = rx.clone();
+                let cfg = config.clone();
+                let ready = ready_tx.clone();
+                threads.push(
+                    thread::Builder::new()
+                        .name(format!("ocr-{i}"))
+                        .spawn(move || worker(cfg, rx, ready))
+                        .context("spawning OCR worker")?,
+                );
+            }
+            drop(ready_tx);
+            let mut pool = Pool { tx: Some(tx), threads, config };
+            // Wait for all engines, so muting covers their initialization.
+            for r in ready_rx.iter() {
+                if let Err(e) = r {
+                    pool.shutdown();
+                    return Err(e);
+                }
+            }
+            Ok(pool)
+        })
+    }
+
+    fn shutdown(&mut self) {
+        self.tx.take();
+        for t in self.threads.drain(..) {
+            let _ = t.join();
+        }
+    }
+}
+
+impl Drop for Pool {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn worker(cfg: EngineConfig, rx: Arc<Mutex<Receiver<Task>>>, ready: Sender<Result<()>>) {
+    let mut engine = match Engine::new(&cfg.tessdata, &cfg.languages, cfg.detect_orientation) {
+        Ok(e) => {
+            let _ = ready.send(Ok(()));
+            e
+        }
+        Err(e) => {
+            let _ = ready.send(Err(e));
+            return;
+        }
+    };
+    drop(ready);
+    loop {
+        let task = match rx.lock().unwrap().recv() {
+            Ok(t) => t,
+            Err(_) => return,
+        };
+        if task.cancelled.load(Ordering::Relaxed) {
+            continue;
+        }
+        let result = run_task(&mut engine, &cfg, &task);
+        let _ = task.reply.send(result);
+    }
+}
+
+fn run_task(engine: &mut Engine, cfg: &EngineConfig, task: &Task) -> Result<PageOutcome> {
+    let page = task.page;
+    let started = Instant::now();
+    let img = task.image.decode().with_context(|| format!("page {page}: decoding image"))?;
+    let decoded = started.elapsed();
+    let mut renderer = PdfRenderer::new(&task.outputbase, &cfg.tessdata)?;
+    let r = engine.recognize(&img, task.dpi, &mut renderer).with_context(|| format!("page {page}"))?;
+    renderer.finish().with_context(|| format!("page {page}"))?;
+    let chars = r.text.trim().chars().count();
+    log::debug!(
+        "page {page}: decoded in {} ms, recognized in {:.1} s; confidence {} %, {chars} characters; {}",
+        decoded.as_millis(),
+        (started.elapsed() - decoded).as_secs_f64(),
+        r.mean_conf,
+        match (r.osd, r.rotate) {
+            (None, _) => "orientation not checked".to_owned(),
+            (Some((_, c)), None) => format!("orientation unclear (confidence {c:.1}), left as is"),
+            (Some((0, c)), Some(_)) => format!("upright (confidence {c:.1})"),
+            (Some((d, c)), Some(_)) => format!("needs {d}° clockwise (confidence {c:.1})"),
+        },
+    );
+    Ok(PageOutcome { index: task.index, rotate_cw: r.rotate, mean_conf: r.mean_conf, chars })
+}
+
+/// Per-page result, for logs and the status UI.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct PageReport {
+    pub page: u32,
+    /// None if OCR'd; otherwise why the page was kept as-is.
+    pub skipped: Option<String>,
+    pub confidence: Option<i32>,
+    pub chars: Option<usize>,
+    pub rotated_to: Option<u32>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct DocReport {
+    pub pages: Vec<PageReport>,
+    pub seconds: f64,
+}
+
+impl DocReport {
+    pub fn ocr_pages(&self) -> usize {
+        self.pages.iter().filter(|p| p.skipped.is_none()).count()
+    }
+}
+
+/// OCRs `input` and returns the new PDF bytes (the original bytes followed by
+/// an incremental update). If no page could be OCR'd, the output is the
+/// original file unchanged.
+///
+/// `workdir` holds Tesseract's per-page text PDFs; it must exist and be
+/// private to this call.
+///
+/// `progress` is called with (pages OCR'd, pages to OCR) as pages complete.
+pub fn process(
+    pool: &Pool,
+    input: &[u8],
+    workdir: &Path,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<(Vec<u8>, DocReport)> {
+    let started = Instant::now();
+    let doc = Document::load_mem(&pdf::normalize_for_parse(input)).context("parsing PDF")?;
+    if doc.is_encrypted() {
+        // Writing an update would need re-encryption, and lopdf refuses.
+        bail!("encrypted PDFs are not supported");
+    }
+
+    let pages = doc.get_pages();
+    let mut reports: Vec<PageReport> = Vec::with_capacity(pages.len());
+    let mut image_pages: Vec<(u32, ImagePage)> = Vec::new();
+    for (&num, &page_id) in &pages {
+        let report = PageReport { page: num, skipped: None, confidence: None, chars: None, rotated_to: None };
+        match pdf::classify_page(&doc, page_id) {
+            PageKind::Image(p) => {
+                log::debug!("page {num}: {} at {} dpi", p.image.describe(), p.dpi);
+                image_pages.push((num, *p));
+            }
+            PageKind::Skip(why) => {
+                log::debug!("page {num}: {why}");
+                reports.push(PageReport { skipped: Some(why.to_string()), ..report });
+                continue;
+            }
+        }
+        reports.push(report);
+    }
+
+    if image_pages.is_empty() {
+        return Ok((input.to_vec(), DocReport { pages: reports, seconds: started.elapsed().as_secs_f64() }));
+    }
+
+    let tx = pool.tx.as_ref().ok_or_else(|| anyhow!("OCR pool is shut down"))?;
+    let (reply_tx, reply_rx) = mpsc::channel();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let mut geometry: Vec<(u32, lopdf::ObjectId, Matrix)> = Vec::new();
+    for (index, (num, p)) in image_pages.into_iter().enumerate() {
+        geometry.push((num, p.page_id, p.ctm));
+        tx.send(Task {
+            image: p.image,
+            dpi: p.dpi,
+            outputbase: workdir.join(format!("page-{index}")),
+            reply: reply_tx.clone(),
+            index,
+            page: num,
+            cancelled: cancelled.clone(),
+        })
+        .map_err(|_| anyhow!("OCR workers have stopped"))?;
+    }
+    drop(reply_tx);
+
+    let mut outcomes: Vec<Option<PageOutcome>> = (0..geometry.len()).map(|_| None).collect();
+    let total = outcomes.len();
+    progress(0, total);
+    for (done, r) in reply_rx.iter().enumerate() {
+        // Fail the whole document on a page error: a partially OCR'd output
+        // would silently be missing text from the index.
+        let o = r.inspect_err(|_| cancelled.store(true, Ordering::Relaxed))?;
+        let idx = o.index;
+        outcomes[idx] = Some(o);
+        progress(done + 1, total);
+    }
+
+    // Merge the single-page text PDFs into the original.
+    let mut ocr_pages = Vec::new();
+    for (index, ((num, page_id, ctm), outcome)) in geometry.iter().zip(outcomes).enumerate() {
+        let outcome = outcome.ok_or_else(|| anyhow!("page {num}: OCR worker died"))?;
+        let path = workdir.join(format!("page-{index}.pdf"));
+        let text_doc = Document::load(&path).with_context(|| format!("page {num}: reading Tesseract output"))?;
+
+        let current = pdf::current_rotation(&doc, *page_id);
+        let rotate = outcome.rotate_cw.map(|cw| pdf::page_rotation(ctm, cw)).filter(|&r| r != current);
+        let report = reports.iter_mut().find(|r| r.page == *num).expect("report for page");
+        report.confidence = Some(outcome.mean_conf);
+        report.chars = Some(outcome.chars);
+        report.rotated_to = rotate;
+        ocr_pages.push(OcrPage { page_id: *page_id, ctm: *ctm, text_doc, rotate });
+    }
+
+    let out = pdf::graft(input.to_vec(), doc, &ocr_pages)?;
+    Ok((out, DocReport { pages: reports, seconds: started.elapsed().as_secs_f64() }))
+}

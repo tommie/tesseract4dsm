@@ -1,0 +1,97 @@
+<script setup lang="ts">
+import type { Folder } from './api'
+import SaveBar from './SaveBar.vue'
+import { useConfig } from './useConfig'
+
+const { config, error, save } = useConfig()
+
+function addFolder() {
+  config.value?.folders.push({ enabled: true, input: '', output: '', original: 'backup', backup: '' })
+}
+
+function removeFolder(f: Folder) {
+  if (config.value) config.value.folders = config.value.folders.filter((x) => x !== f)
+}
+</script>
+
+<template>
+  <p v-if="!config && !error" class="muted">Loading…</p>
+  <form v-if="config" @submit.prevent="save">
+    <h2>Folders</h2>
+    <p class="muted">
+      New PDFs in an input folder get a text layer and are written to the output folder. Use full paths such as
+      /volume1/documents/incoming. Output and backup folders may contain $YYYY, $YY, $MM and $DD, which are replaced by
+      the date the file arrived, e.g. /volume1/documents/$YYYY-$MM.
+    </p>
+    <p class="muted">
+      The package runs as the user <span class="mono">tesseract4dsm</span>, which needs read/write permission on these
+      shared folders (Control Panel › Shared Folder › Edit › Permissions › System internal user).
+    </p>
+    <p v-if="!config.folders.length" class="muted">No folders yet.</p>
+    <!-- One block per folder with full-width fields: paths are long, and
+         table columns cut them off. -->
+    <div v-for="(f, i) in config.folders" :key="i" class="folder">
+      <label :for="`in-${i}`">Input</label>
+      <input :id="`in-${i}`" v-model="f.input" type="text" placeholder="/volume1/documents/incoming" />
+      <label :for="`out-${i}`">Output</label>
+      <input :id="`out-${i}`" v-model="f.output" type="text" placeholder="/volume1/documents/$YYYY" />
+      <label :for="`orig-${i}`">Original</label>
+      <div class="original">
+        <select :id="`orig-${i}`" v-model="f.original">
+          <option value="backup">Move to</option>
+          <option value="delete">Delete</option>
+        </select>
+        <input
+          v-if="f.original === 'backup'"
+          v-model="f.backup"
+          type="text"
+          aria-label="Folder for originals"
+          placeholder="/volume1/documents/originals"
+        />
+      </div>
+      <span></span>
+      <div class="folder-actions">
+        <label class="check"><input v-model="f.enabled" type="checkbox" /> Enabled</label>
+        <button type="button" @click="removeFolder(f)">Remove</button>
+      </div>
+    </div>
+    <p class="muted" v-if="config.folders.length">
+      Files that cannot be processed are moved to a "failed" folder inside the input folder.
+    </p>
+    <button type="button" @click="addFolder">Add folder</button>
+    <SaveBar />
+  </form>
+  <p v-else-if="error" class="error">{{ error }}</p>
+</template>
+
+<style scoped>
+.folder {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 8px 12px;
+  align-items: center;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.original {
+  display: flex;
+  gap: 6px;
+}
+
+.folder-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.check input {
+  margin: 0;
+}
+</style>

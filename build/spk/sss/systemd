@@ -1,0 +1,31 @@
+#!/bin/sh
+# Starts/stops the OCR daemon through its systemd user unit (SERVICE=systemd
+# builds). DSM still calls this script at boot, shutdown and from Package
+# Center; the unit itself comes from conf/systemd via systemd-user-unit.
+
+PKG=tesseract4dsm
+UNIT=pkguser-$PKG
+VAR="${SYNOPKG_PKGVAR:-/var/packages/$PKG/var}"
+CTL=/usr/syno/bin/synosystemctl
+
+case "$1" in
+start)
+    $CTL start "$UNIT" || { tail -n 20 "$VAR/daemon.log" >&2; exit 1; }
+    ;;
+stop)
+    $CTL stop "$UNIT"
+    ;;
+status)
+    # Prints "active" while running (checked on DSM 7.1.1); fails once the
+    # user's systemd instance has exited.
+    [ "$($CTL get-active-status "$UNIT" 2>/dev/null)" = "active" ] && exit 0
+    exit 3
+    ;;
+log)
+    echo "$VAR/daemon.log"
+    ;;
+*)
+    exit 1
+    ;;
+esac
+exit 0

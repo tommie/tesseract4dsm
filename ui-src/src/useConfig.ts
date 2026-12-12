@@ -1,0 +1,46 @@
+import { ref } from 'vue'
+import { getConfig, saveConfig, type Config } from './api'
+
+// Shared by the Folders and Settings tabs, which edit parts of the same
+// config. Module-level state keeps unsaved edits when switching tabs.
+const config = ref<Config | null>(null)
+const installed = ref<string[]>([])
+const error = ref<string | null>(null)
+const saved = ref(false)
+const saving = ref(false)
+let loading: Promise<void> | null = null
+
+async function load() {
+  try {
+    const r = await getConfig()
+    config.value = r.config
+    installed.value = r.languages
+  } catch (e) {
+    error.value = (e as Error).message
+  }
+}
+
+async function save() {
+  if (!config.value) return
+  saving.value = true
+  saved.value = false
+  error.value = null
+  try {
+    // An empty backup field means "none" (only valid with Delete).
+    const body: Config = {
+      ...config.value,
+      folders: config.value.folders.map((f) => ({ ...f, backup: f.backup?.trim() ? f.backup.trim() : null })),
+    }
+    config.value = (await saveConfig(body)).config
+    saved.value = true
+  } catch (e) {
+    error.value = (e as Error).message
+  } finally {
+    saving.value = false
+  }
+}
+
+export function useConfig() {
+  loading ??= load()
+  return { config, installed, error, saved, saving, save }
+}

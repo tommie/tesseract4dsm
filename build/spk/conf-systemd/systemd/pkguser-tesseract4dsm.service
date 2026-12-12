@@ -1,0 +1,15 @@
+# Installed by DSM into the package user's ~/.config/systemd/user/ via the
+# systemd-user-unit resource, and started/stopped by start-stop-status.
+# Keep to directives systemd 219 (DSM 7.1) understands.
+[Unit]
+Description=Tesseract OCR folder monitor
+
+[Service]
+Type=simple
+ExecStart=/var/packages/tesseract4dsm/target/bin/run-daemon
+# The daemon recovers by itself (interrupted jobs are marked and temporary
+# files removed on start), so restarting after a crash is safe.
+Restart=on-failure
+RestartSec=10
+# A page in progress can't be interrupted gracefully; SIGTERM abandons it.
+TimeoutStopSec=15

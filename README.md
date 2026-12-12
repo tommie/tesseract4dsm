@@ -1,0 +1,91 @@
+# tesseract4dsm
+
+A Synology DSM 7 package that adds an invisible OCR text layer to scanned PDFs
+dropped into watched folders, so DSM's Universal Search can index them. It
+does what [ocrmypdf](https://github.com/ocrmypdf/OCRmyPDF) does in its default
+mode, as a single static binary without Docker or Python.
+
+## Behaviour
+
+- Each configured input folder is watched with inotify, plus a periodic
+  rescan (DSM allows only 8192 inotify watches per user, and events can be
+  missed). A PDF is processed once its size and mtime have been stable for
+  `settle_seconds`.
+- Pages that are exactly one image (what scanners produce) are OCR'd with
+  Tesseract. All other pages (existing text, vector content, unsupported
+  image codecs such as JPEG 2000) are kept unchanged.
+- The output is the original file byte for byte, followed by an incremental
+  update that adds the text layer and, if Tesseract is confident, fixes
+  `/Rotate`. Page images are never re-encoded or deskewed.
+- The OCR'd file goes to the output folder (which may contain `$YYYY`, `$YY`,
+  `$MM`, `$DD` from the file's arrival date). The original is moved to a
+  backup folder or deleted. Failures go to `<input>/failed/`.
+
+## Failures and debugging
+
+- A file fails as a whole if any page fails, so no partly OCR'd output is
+  written. It is moved to `<input>/failed/`; if that's impossible, it's
+  recorded and skipped until it changes. Files that change while being
+  processed are simply processed again.
+- If the daemon dies, systemd restarts it and the job is marked interrupted.
+  A file version interrupted twice is assumed to crash the daemon and goes
+  to `failed/`.
+- Each job's log (always at debug level: per-page image type, resolution,
+  timings, confidence, orientation) is kept with the job and can be viewed
+  or downloaded from its row. Logs are kept for the newest 200 jobs, at most
+  30 days.
+- The package log (`/var/packages/tesseract4dsm/var/daemon.log`) is shown on
+  the Log tab. The daemon rotates it at 5 MB, keeping one old file.
+  "Detailed logging" in Settings adds the debug detail to it.
+- Failed and interrupted jobs have a Retry button.
+
+## Design notes
+
+- **CPU baseline.** The DS1513+ (Atom D2701) is x86-64-v1: no SSE4 or AVX.
+  Everything is built for plain x86-64; Tesseract picks SIMD paths at runtime.
+  (synOCR's ocrmypdf container dies with SIGILL there, most likely because
+  NumPy ≥ 2.4 requires x86-64-v2.)
+- **Runs as the package user** through a systemd user unit
+  (`systemd-user-unit` resource, DSM ≥ 7.0-40761), which restarts it on
+  crashes. `SERVICE=script ./build/spk.sh` builds a variant managed by
+  `start-stop-status` alone.
+- **UI.** A DSM app window (`build/spk/ui/app.js`) shows the Vue app from
+  `ui-src/` in an iframe. Its API is the same binary run as a CGI; it only
+  serves DSM administrators, checked through DSM's `authenticate.cgi`.
+- **Static musl binary.** Built in Alpine (`build/Dockerfile`), so it does not
+  depend on DSM's glibc (2.26 on DSM 7.1).
+- **Images are decoded in Rust** (zune-jpeg, hayro-ccitt, hayro-jbig2), so
+  Leptonica needs only zlib and libpng.
+- **Speed on the DS1513+:** ~38 s per A4 page at 300 dpi with
+  `swe+deu+eng` on one thread, ~12 s per page with 4 threads (~130 MB RAM
+  per thread). Every extra language costs time; English alone is ~16 s.
+
+## Building
+
+Needs Docker, Node.js and curl.
+
+```sh
+./build/spk.sh             # -> dist/tesseract4dsm-<version>-<build>.spk
+./build/cargo.sh test      # Rust tests inside the build container
+```
+
+`LANGS="osd eng swe"` selects bundled languages (`tessdata_fast` models).
+
+For a quick test without DSM:
+
+```sh
+./build/cargo.sh build --release
+target-musl/release/tesseract4dsm ocr --tessdata DIR --lang swe+eng in.pdf out.pdf
+```
+
+## TODO
+
+- Ship third-party license notices (Tesseract and Leptonica, zlib, libpng,
+  and the Rust crates) in the package.
+
+## Installing
+
+Install the SPK through Package Center (Manual Install). Then give the user
+`tesseract4dsm` read/write permission on the shared folders you want it to
+use (Control Panel › Shared Folder › Edit › Permissions › System internal
+user), and configure folders in the app.

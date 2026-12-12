@@ -1,0 +1,18 @@
+[package]
+name = "tesseract4dsm"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+hayro-ccitt = "0.6"
+hayro-jbig2 = "0.5"
+inotify = "0.11"
+libc = "0.2.191"
+log = "0.4.35"
+lopdf = "0.48"
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+zune-core = "0.5.4"
+zune-jpeg = "0.5"

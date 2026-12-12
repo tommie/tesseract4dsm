@@ -1,0 +1,19 @@
+{
+    "app.js": {
+        "SYNO.SDS.tesseract4dsm.Application": {
+            "type": "app",
+            "title": "Tesseract OCR",
+            "appWindow": "SYNO.SDS.tesseract4dsm.MainWindow",
+            "desc": "Adds searchable text to scanned PDFs",
+            "icon": "images/icon_{0}.png",
+            "allowMultiInstance": false,
+            "allUsers": false,
+            "depend": ["SYNO.SDS.tesseract4dsm.MainWindow"]
+        },
+        "SYNO.SDS.tesseract4dsm.MainWindow": {
+            "type": "lib",
+            "title": "Tesseract OCR",
+            "icon": "images/icon_{0}.png"
+        }
+    }
+}
