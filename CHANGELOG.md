@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+
+## [v0.2.1] - 2026-12-12
+
+### Changed
 - The active tab is marked with a caret below it, as in DSM's own apps, instead of an underline.
 - Checkboxes and radio buttons look like DSM's own, using DSM's images.
 - The model choices' descriptions are on their own lines, below each model's name.
