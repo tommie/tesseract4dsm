@@ -7,6 +7,22 @@ import StatusIcon from './StatusIcon.vue'
 const status = ref<Status | null>(null)
 const loadError = ref<string | null>(null)
 const expanded = ref<number | null>(null)
+const showAllWaiting = ref(false)
+
+// The waiting list can be long after pointing a folder at a backlog.
+const WAITING_SHOWN = 10
+
+const current = computed(() => status.value?.jobs.find((j) => j.status === 'running') ?? null)
+const finished = computed(() => status.value?.jobs.filter((j) => j.status !== 'running') ?? [])
+const waiting = computed(() => {
+  const all = status.value?.state?.pending ?? []
+  return showAllWaiting.value ? all : all.slice(0, WAITING_SHOWN)
+})
+
+function progress(j: Job) {
+  const { pages_done: done, pages_total: total } = j.details
+  return total ? (done ?? 0) / total : 0
+}
 
 async function refresh() {
   try {
@@ -85,20 +101,50 @@ const statusLabel: Record<Job['status'], string> = {
       No folders are set up yet. Add one under Folders.
     </p>
 
+    <template v-if="current">
+      <h2>Processing</h2>
+      <div class="current">
+        <StatusIcon status="running" />
+        <span class="name" :title="current.input">{{ baseName(current.input) }}</span>
+        <span v-if="current.details.pages_total !== undefined" class="muted">
+          page {{ current.details.pages_done ?? 0 }} of {{ current.details.pages_total }}
+        </span>
+        <span v-else class="muted">reading</span>
+        <span class="muted">since {{ new Date(current.started_at * 1000).toLocaleTimeString() }}</span>
+      </div>
+      <div
+        class="bar"
+        role="progressbar"
+        :aria-valuenow="Math.round(progress(current) * 100)"
+        aria-valuemin="0"
+        aria-valuemax="100"
+      >
+        <div :style="{ width: `${progress(current) * 100}%` }"></div>
+      </div>
+    </template>
+
     <template v-if="status.state?.pending.length">
-      <h2>Waiting</h2>
+      <h2>Waiting ({{ status.state.pending.length }})</h2>
       <table>
         <tbody>
-          <tr v-for="p in status.state.pending" :key="p.path">
+          <tr v-for="p in waiting" :key="p.path">
             <td :title="p.path">{{ baseName(p.path) }}</td>
             <td class="muted">{{ p.settled ? 'Queued' : 'Still being written' }}</td>
           </tr>
         </tbody>
       </table>
+      <button
+        v-if="status.state.pending.length > WAITING_SHOWN"
+        type="button"
+        class="more"
+        @click="showAllWaiting = !showAllWaiting"
+      >
+        {{ showAllWaiting ? 'Show fewer' : `Show all ${status.state.pending.length}` }}
+      </button>
     </template>
 
     <h2>Recent files</h2>
-    <p v-if="!status.jobs.length" class="muted">No files processed yet.</p>
+    <p v-if="!finished.length" class="muted">No files processed yet.</p>
     <table v-else>
       <thead>
         <tr>
@@ -110,7 +156,7 @@ const statusLabel: Record<Job['status'], string> = {
         </tr>
       </thead>
       <tbody>
-        <template v-for="j in status.jobs" :key="j.id">
+        <template v-for="j in finished" :key="j.id">
           <tr class="job" @click="expanded = expanded === j.id ? null : j.id">
             <td :title="j.input">{{ baseName(j.input) }}</td>
             <td>
@@ -136,6 +182,34 @@ const statusLabel: Record<Job['status'], string> = {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+}
+
+.current {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.current .name {
+  font-weight: bold;
+}
+
+.bar {
+  height: 4px;
+  margin-top: 8px;
+  background: var(--line);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.bar > div {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.3s;
+}
+
+.more {
+  margin-top: 8px;
 }
 
 .alert {
