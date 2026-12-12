@@ -43,7 +43,7 @@ struct PageOutcome {
     index: usize,
     rotate_cw: Option<u32>,
     mean_conf: i32,
-    chars: usize,
+    text: String,
 }
 
 /// A fixed set of threads, each owning one Tesseract engine.
@@ -147,7 +147,7 @@ fn run_task(engine: &mut Engine, cfg: &EngineConfig, task: &Task) -> Result<Page
             (Some((d, c)), Some(_)) => format!("needs {d}° clockwise (confidence {c:.1})"),
         },
     );
-    Ok(PageOutcome { index: task.index, rotate_cw: r.rotate, mean_conf: r.mean_conf, chars })
+    Ok(PageOutcome { index: task.index, rotate_cw: r.rotate, mean_conf: r.mean_conf, text: r.text })
 }
 
 /// Per-page result, for logs and the status UI.
@@ -159,6 +159,9 @@ pub struct PageReport {
     pub confidence: Option<i32>,
     pub chars: Option<usize>,
     pub rotated_to: Option<u32>,
+    /// The recognized text, for the `ocr` command; not stored with jobs.
+    #[serde(skip)]
+    pub text: String,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -181,10 +184,18 @@ impl DocReport {
 /// private to this call.
 ///
 /// `progress` is called with (pages OCR'd, pages to OCR) as pages complete.
+/// What `process` does besides the default.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Options {
+    /// See `pdf::classify_page`.
+    pub ignore_existing_text: bool,
+}
+
 pub fn process(
     pool: &Pool,
     input: &[u8],
     workdir: &Path,
+    opts: Options,
     progress: &mut dyn FnMut(usize, usize),
 ) -> Result<(Vec<u8>, DocReport)> {
     let started = Instant::now();
@@ -198,8 +209,15 @@ pub fn process(
     let mut reports: Vec<PageReport> = Vec::with_capacity(pages.len());
     let mut image_pages: Vec<(u32, ImagePage)> = Vec::new();
     for (&num, &page_id) in &pages {
-        let report = PageReport { page: num, skipped: None, confidence: None, chars: None, rotated_to: None };
-        match pdf::classify_page(&doc, page_id) {
+        let report = PageReport {
+            page: num,
+            skipped: None,
+            confidence: None,
+            chars: None,
+            rotated_to: None,
+            text: String::new(),
+        };
+        match pdf::classify_page(&doc, page_id, opts.ignore_existing_text) {
             PageKind::Image(p) => {
                 log::debug!("page {num}: {} at {} dpi", p.image.describe(), p.dpi);
                 image_pages.push((num, *p));
@@ -259,7 +277,8 @@ pub fn process(
         let rotate = outcome.rotate_cw.map(|cw| pdf::page_rotation(ctm, cw)).filter(|&r| r != current);
         let report = reports.iter_mut().find(|r| r.page == *num).expect("report for page");
         report.confidence = Some(outcome.mean_conf);
-        report.chars = Some(outcome.chars);
+        report.chars = Some(outcome.text.trim().chars().count());
+        report.text = outcome.text;
         report.rotated_to = rotate;
         ocr_pages.push(OcrPage { page_id: *page_id, ctm: *ctm, text_doc, rotate });
     }

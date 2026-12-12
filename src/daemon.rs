@@ -509,7 +509,7 @@ impl Daemon {
         }
         fs::create_dir_all(workdir)?;
 
-        let (out, report) = ocr::process(pool, &bytes, workdir, &mut |done, total| {
+        let (out, report) = ocr::process(pool, &bytes, workdir, ocr::Options::default(), &mut |done, total| {
             details.pages_total = Some(total);
             details.pages_done = Some(done);
             if let Err(e) = self.db.update(id, details) {

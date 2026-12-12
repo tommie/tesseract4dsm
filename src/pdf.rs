@@ -80,20 +80,30 @@ pub enum PageKind {
 /// Anything else (paths, text, shading, inline images) disqualifies a page.
 const NEUTRAL_OPS: &[&str] = &["gs", "w", "J", "j", "M", "d", "ri", "i", "BX", "EX", "MP", "DP", "BMC", "BDC", "EMC"];
 
-pub fn classify_page(doc: &Document, page_id: ObjectId) -> PageKind {
-    match classify(doc, page_id) {
+/// Decides whether a page can be OCR'd.
+///
+/// With `ignore_text`, text objects are skipped instead of disqualifying the
+/// page. That is only for re-OCR'ing already OCR'd scans (comparing with
+/// another OCR tool); the output would then have two text layers.
+pub fn classify_page(doc: &Document, page_id: ObjectId, ignore_text: bool) -> PageKind {
+    match classify(doc, page_id, ignore_text) {
         Ok(k) => k,
         Err(e) => PageKind::Skip(Skip::Unsupported(format!("{e:#}"))),
     }
 }
 
-fn classify(doc: &Document, page_id: ObjectId) -> Result<PageKind> {
+fn classify(doc: &Document, page_id: ObjectId, ignore_text: bool) -> Result<PageKind> {
     let content = page_content(doc, page_id).context("reading page content")?;
     let content = Content::decode(&content).context("parsing page content")?;
 
     let mut stack = vec![Matrix::IDENTITY];
     let mut found: Option<(Vec<u8>, Matrix)> = None;
+    let mut in_text = false;
     for op in &content.operations {
+        if in_text {
+            in_text = op.operator != "ET";
+            continue;
+        }
         match op.operator.as_str() {
             "q" => stack.push(*stack.last().unwrap()),
             "Q" => {
@@ -114,6 +124,7 @@ fn classify(doc: &Document, page_id: ObjectId) -> Result<PageKind> {
                 let name = op.operands.first().and_then(|o| o.as_name().ok()).ok_or_else(|| anyhow!("malformed Do"))?;
                 found = Some((name.to_vec(), *stack.last().unwrap()));
             }
+            "BT" if ignore_text => in_text = true,
             "BT" => return Ok(PageKind::Skip(Skip::HasText)),
             op if NEUTRAL_OPS.contains(&op) => {}
             other => return Ok(PageKind::Skip(Skip::NotSingleImage(format!("uses operator {other}")))),
@@ -417,6 +428,50 @@ mod tests {
         let out = normalize_for_parse(input);
         assert_eq!(out.len(), input.len());
         assert_eq!(&out[..], &b"stream\r\n\tq Q\r\nendstream \r\nendobj endstream x\nendstream "[..]);
+    }
+
+    /// A one-page PDF whose content is `content`, with a 200x200 gray image /Im0.
+    fn doc_with_content(content: &[u8]) -> (Document, ObjectId) {
+        use lopdf::dictionary;
+        let mut doc = Document::with_version("1.7");
+        let pages_id = doc.new_object_id();
+        let img = Stream::new(
+            dictionary! { "Type" => "XObject", "Subtype" => "Image", "Width" => 200, "Height" => 200,
+            "ColorSpace" => "DeviceGray", "BitsPerComponent" => 8 },
+            vec![255; 200 * 200],
+        );
+        let img_id = doc.add_object(img);
+        let content_id = doc.add_object(Stream::new(Dictionary::new(), content.to_vec()));
+        let page_id = doc.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages_id, "Contents" => content_id,
+            "MediaBox" => vec![0.into(), 0.into(), 144.into(), 144.into()],
+            "Resources" => dictionary! { "XObject" => dictionary! { "Im0" => img_id } },
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => vec![page_id.into()], "Count" => 1 }),
+        );
+        let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+        doc.trailer.set("Root", catalog);
+        (doc, page_id)
+    }
+
+    #[test]
+    fn classify_single_image() {
+        let (doc, page) = doc_with_content(b"q 144 0 0 144 0 0 cm /Im0 Do Q");
+        let PageKind::Image(p) = classify_page(&doc, page, false) else { panic!("not an image page") };
+        // 200 px over 2 inches.
+        assert_eq!(p.dpi, 100);
+        assert_eq!(p.ctm, Matrix([144.0, 0.0, 0.0, 144.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn classify_existing_text() {
+        let (doc, page) = doc_with_content(b"q 144 0 0 144 0 0 cm /Im0 Do Q BT /F1 12 Tf 3 Tr 10 10 Td (x) Tj ET");
+        assert!(matches!(classify_page(&doc, page, false), PageKind::Skip(Skip::HasText)));
+        assert!(matches!(classify_page(&doc, page, true), PageKind::Image(_)));
+        let (doc, page) = doc_with_content(b"0 0 10 10 re f q 144 0 0 144 0 0 cm /Im0 Do Q");
+        assert!(matches!(classify_page(&doc, page, true), PageKind::Skip(Skip::NotSingleImage(_))));
     }
 
     #[test]

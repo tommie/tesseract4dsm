@@ -18,7 +18,13 @@ fn usage() -> ! {
         "usage:
   tesseract4dsm daemon --var DIR --tessdata DIR [--tmp DIR] [--log FILE]
   tesseract4dsm cgi --var DIR --tessdata DIR
-  tesseract4dsm ocr [--tessdata DIR] [--lang LANGS] [--threads N] [--no-rotate] INPUT.pdf OUTPUT.pdf"
+  tesseract4dsm ocr [--tessdata DIR] [--lang LANGS] [--threads N] [--no-rotate]
+                    [--ignore-existing-text] [--text FILE] INPUT.pdf OUTPUT.pdf
+
+  --ignore-existing-text  OCR scans that already have a text layer (to compare
+                          with another OCR tool); the output gets a second layer.
+  --text FILE             also write the recognized text, pages separated by
+                          form feeds like pdftotext."
     );
     std::process::exit(2);
 }
@@ -82,6 +88,8 @@ fn cmd_ocr(args: Vec<String>) -> Result<()> {
         detect_orientation: true,
         threads: 2,
     };
+    let mut opts = ocr::Options::default();
+    let mut text_out: Option<PathBuf> = None;
     let mut files = Vec::new();
     let mut it = args.into_iter();
     while let Some(a) = it.next() {
@@ -90,6 +98,8 @@ fn cmd_ocr(args: Vec<String>) -> Result<()> {
             "--lang" => cfg.languages = it.next().unwrap_or_else(|| usage()),
             "--threads" => cfg.threads = it.next().unwrap_or_else(|| usage()).parse()?,
             "--no-rotate" => cfg.detect_orientation = false,
+            "--ignore-existing-text" => opts.ignore_existing_text = true,
+            "--text" => text_out = Some(it.next().unwrap_or_else(|| usage()).into()),
             _ if a.starts_with("--") => usage(),
             _ => files.push(PathBuf::from(a)),
         }
@@ -103,10 +113,14 @@ fn cmd_ocr(args: Vec<String>) -> Result<()> {
     let bytes = std::fs::read(&input).with_context(|| format!("reading {}", input.display()))?;
     let workdir = std::env::temp_dir().join(format!("tesseract4dsm-{}", std::process::id()));
     std::fs::create_dir_all(&workdir)?;
-    let result = ocr::process(&pool, &bytes, &workdir, &mut |done, total| log::info!("{done}/{total} pages"));
+    let result = ocr::process(&pool, &bytes, &workdir, opts, &mut |done, total| log::info!("{done}/{total} pages"));
     let _ = std::fs::remove_dir_all(&workdir);
     let (out, report) = result?;
     std::fs::write(&output, out).with_context(|| format!("writing {}", output.display()))?;
+    if let Some(path) = text_out {
+        let text: Vec<&str> = report.pages.iter().map(|p| p.text.as_str()).collect();
+        std::fs::write(&path, text.join("\x0c")).with_context(|| format!("writing {}", path.display()))?;
+    }
     println!("{}", serde_json::to_string_pretty(&report)?);
     Ok(())
 }
