@@ -27,7 +27,8 @@ const tab = ref<'status' | 'folders' | 'settings' | 'log'>('status')
 </template>
 
 <style scoped>
-/* DSM's tab strip: small bold labels, the active one blue and underlined. */
+/* DSM's tab strip: small bold labels, the active one blue with a caret in
+   the strip's line below it (values measured in Control Panel). */
 nav {
   display: flex;
   gap: 8px;
@@ -36,9 +37,9 @@ nav {
 }
 
 nav button {
+  position: relative;
   height: auto;
   border: none;
-  border-bottom: 2px solid transparent;
   border-radius: 0;
   background: none;
   padding: 0 8px;
@@ -48,8 +49,23 @@ nav button {
 }
 
 nav button.active {
-  border-bottom-color: var(--accent);
   color: var(--accent);
+}
+
+/* A square turned 45° with only its top and left borders drawn makes a
+   "^"; centred on the strip's line, its fill hides the line between them. */
+nav button.active::before {
+  content: '';
+  position: absolute;
+  left: calc(50% - 4.5px);
+  bottom: -5px;
+  width: 9px;
+  height: 9px;
+  box-sizing: border-box;
+  border-top: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+  background: var(--bg);
+  transform: rotate(45deg);
 }
 
 main {
