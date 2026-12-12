@@ -19,6 +19,7 @@ use inotify::{Inotify, WatchMask};
 use serde::Serialize;
 
 use crate::config::{Config, FAILED_DIR, Folder, Original};
+use crate::dates;
 use crate::db::{Db, Details, Status};
 use crate::models::{self, Event, ModelSet, Progress};
 use crate::ocr::{self, EngineConfig, Pool};
@@ -618,19 +619,42 @@ impl Daemon {
                 log::warn!("cannot record progress: {e:#}");
             }
         })?;
-        details.report = Some(report);
+        details.report = Some(report.clone());
 
         // The input may have changed while we were busy; don't lose that.
         if fingerprint(input)? != (meta.len(), mtime_ns(meta.modified()?)) {
             bail!("file changed during processing; will retry");
         }
 
-        // Date placeholders use the file's arrival (≈ scan) time rather than
+        // Arrival placeholders use the file's mtime (≈ scan time) rather than
         // now, so a backlog processed later still lands in the right folder.
-        let date = Date::local(meta.modified()?);
-        let out_dir = template::expand(&folder.output, date)?;
+        let arrival = Date::local(meta.modified()?);
+        let texts: Vec<&str> = report.pages.iter().map(|p| p.text.as_str()).collect();
+        let mut words = std::collections::BTreeMap::new();
+        for (l, n) in report.pages.iter().flat_map(|p| &p.languages) {
+            *words.entry(l.clone()).or_insert(0) += n;
+        }
+        let document = match dates::find(&texts, &words, &self.config.date_labels, Date::local(SystemTime::now())) {
+            Some((date, found)) => {
+                log::info!("document date {} ({})", found.date, found.reason);
+                details.document_date = Some(found);
+                Some(date)
+            }
+            None => {
+                log::info!("no document date found; using the arrival date for $DOC_ placeholders");
+                None
+            }
+        };
+        let file_name = input.file_name().context("input has no file name")?.to_string_lossy().into_owned();
+        let stem = file_name.strip_suffix(".pdf").or_else(|| file_name.strip_suffix(".PDF")).unwrap_or(&file_name);
+        let ctx = template::Context { arrival, document, name: stem };
+        let out_dir = template::expand(&folder.output, &ctx)?;
+        let name = match &folder.name {
+            Some(t) => template::expand_name(t, &ctx)?,
+            None => file_name.clone(),
+        };
+        let name = OsStr::new(&name);
         fs::create_dir_all(&out_dir).with_context(|| format!("creating {}", out_dir.display()))?;
-        let name = input.file_name().context("input has no file name")?;
         let tmp = out_dir.join(format!(".{}.t4d-{id}.tmp", name.to_string_lossy()));
         details.temp_output = Some(tmp.display().to_string());
         self.db.update(id, details)?;
@@ -649,7 +673,7 @@ impl Daemon {
             Original::Delete => fs::remove_file(input).with_context(|| format!("removing {}", input.display()))?,
             Original::Backup => {
                 let dir = folder.backup.as_ref().context("no backup folder configured")?;
-                let to = move_unique(input, &template::expand(dir, date)?)?;
+                let to = move_unique(input, &template::expand(dir, &ctx)?)?;
                 details.original_moved_to = Some(to.display().to_string());
             }
         }

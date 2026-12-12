@@ -1,6 +1,7 @@
 mod cgi;
 mod config;
 mod daemon;
+mod dates;
 mod db;
 mod image;
 mod logging;
@@ -125,5 +126,15 @@ fn cmd_ocr(args: Vec<String>) -> Result<()> {
         std::fs::write(&path, text.join("\x0c")).with_context(|| format!("writing {}", path.display()))?;
     }
     println!("{}", serde_json::to_string_pretty(&report)?);
+    let texts: Vec<&str> = report.pages.iter().map(|p| p.text.as_str()).collect();
+    let mut words = std::collections::BTreeMap::new();
+    for (l, n) in report.pages.iter().flat_map(|p| &p.languages) {
+        *words.entry(l.clone()).or_insert(0) += n;
+    }
+    let today = template::Date::local(std::time::SystemTime::now());
+    match dates::find(&texts, &words, &dates::default_labels(), today) {
+        Some((_, f)) => eprintln!("document date: {} ({})", f.date, f.reason),
+        None => eprintln!("document date: none found"),
+    }
     Ok(())
 }

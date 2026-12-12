@@ -3,6 +3,7 @@
 //! We only need a handful of functions, so they are declared by hand instead
 //! of pulling in bindgen/libclang. Signatures follow `tesseract/capi.h` (5.x).
 
+use std::collections::BTreeMap;
 use std::ffi::{CStr, CString, c_char, c_float, c_int, c_uchar};
 use std::path::Path;
 use std::ptr;
@@ -15,6 +16,11 @@ struct TessBaseAPI {
 }
 
 #[repr(C)]
+struct TessResultIterator {
+    _private: [u8; 0],
+}
+
+#[repr(C)]
 struct TessResultRenderer {
     _private: [u8; 0],
 }
@@ -23,6 +29,8 @@ type Bool = c_int;
 
 // TessPageSegMode values from capi.h.
 const PSM_AUTO: c_int = 3;
+// TessPageIteratorLevel.
+const RIL_WORD: c_int = 3;
 
 unsafe extern "C" {
     // Leptonica.
@@ -58,6 +66,10 @@ unsafe extern "C" {
     fn TessBaseAPIEnd(handle: *mut TessBaseAPI);
     fn TessDeleteText(text: *const c_char);
     fn TessVersion() -> *const c_char;
+    fn TessBaseAPIGetIterator(handle: *mut TessBaseAPI) -> *mut TessResultIterator;
+    fn TessResultIteratorDelete(handle: *mut TessResultIterator);
+    fn TessResultIteratorNext(handle: *mut TessResultIterator, level: c_int) -> Bool;
+    fn TessResultIteratorWordRecognitionLanguage(handle: *const TessResultIterator) -> *const c_char;
 
     fn TessPDFRendererCreate(
         outputbase: *const c_char,
@@ -123,6 +135,8 @@ pub struct PageResult {
     pub rotate: Option<u32>,
     /// The raw orientation guess (clockwise rotation, confidence), for logs.
     pub osd: Option<(u32, f32)>,
+    /// Words recognized per language model, e.g. {"swe": 120, "eng": 8}.
+    pub languages: BTreeMap<String, usize>,
     pub mean_conf: i32,
     pub text: String,
 }
@@ -195,6 +209,27 @@ impl Engine {
         Some((((360 - deg) % 360) as u32, conf))
     }
 
+    /// Counts recognized words per language model, after `Recognize`.
+    fn word_languages(&mut self) -> BTreeMap<String, usize> {
+        let mut out = BTreeMap::new();
+        let it = unsafe { TessBaseAPIGetIterator(self.api) };
+        if it.is_null() {
+            return out;
+        }
+        loop {
+            let lang = unsafe { TessResultIteratorWordRecognitionLanguage(it) };
+            if !lang.is_null() {
+                let lang = unsafe { CStr::from_ptr(lang) }.to_string_lossy().into_owned();
+                *out.entry(lang).or_insert(0) += 1;
+            }
+            if unsafe { TessResultIteratorNext(it, RIL_WORD) } == 0 {
+                break;
+            }
+        }
+        unsafe { TessResultIteratorDelete(it) };
+        out
+    }
+
     /// Recognizes the image and adds a text-only page to `renderer`.
     ///
     /// Orientation is detected but not applied to the image: the text layer
@@ -221,6 +256,7 @@ impl Engine {
                 }
             };
             let mean_conf = unsafe { TessBaseAPIMeanTextConf(self.api) };
+            let languages = self.word_languages();
             // These are the renderer's preconditions; check them to give a
             // useful error instead of a bare failure.
             let (ppi, has_image) =
@@ -228,7 +264,7 @@ impl Engine {
             if unsafe { TessResultRendererAddImage(renderer.r, self.api) } == 0 {
                 bail!("Tesseract PDF renderer failed to add page (resolution {ppi}, has image {has_image})");
             }
-            Ok(PageResult { rotate, osd, mean_conf, text })
+            Ok(PageResult { rotate, osd, mean_conf, text, languages })
         })();
         unsafe { TessBaseAPIClear(self.api) };
         result

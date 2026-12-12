@@ -1,8 +1,23 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
+import { languageNames } from './languages'
 import { download, getJobLog, retryJob, type Job } from './api'
 
 const props = defineProps<{ job: Job }>()
+
+// Share of recognized words per language, largest first.
+const languageSummary = computed(() => {
+  const counts: Record<string, number> = {}
+  for (const p of props.job.details.report?.pages ?? []) {
+    for (const [l, n] of Object.entries(p.languages ?? {})) counts[l] = (counts[l] ?? 0) + n
+  }
+  const total = Object.values(counts).reduce((a, b) => a + b, 0)
+  if (!total) return ''
+  return Object.entries(counts)
+    .sort((a, b) => b[1] - a[1])
+    .map(([l, n]) => `${languageNames[l] ?? l} ${Math.round((100 * n) / total)} %`)
+    .join(', ')
+})
 const emit = defineEmits<{ retried: [] }>()
 
 const log = ref<string | null>(null)
@@ -67,6 +82,19 @@ const retry = () =>
     <template v-if="job.details.original_moved_to">
       <dt>{{ job.status === 'failed' ? 'Moved to' : 'Original' }}</dt>
       <dd class="mono">{{ job.details.original_moved_to }}</dd>
+    </template>
+    <template v-if="job.details.report">
+      <dt>Document date</dt>
+      <dd>
+        <template v-if="job.details.document_date"
+          >{{ job.details.document_date.date }} ({{ job.details.document_date.reason }})</template
+        >
+        <span v-else class="muted">None found; the arrival date is used.</span>
+      </dd>
+      <template v-if="languageSummary">
+        <dt>Languages</dt>
+        <dd>{{ languageSummary }}</dd>
+      </template>
     </template>
     <template v-if="job.details.report?.previous_ocr">
       <dt>Earlier OCR</dt>

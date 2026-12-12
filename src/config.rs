@@ -25,6 +25,8 @@ pub struct Folder {
     /// Where originals go when `original` is Backup. May contain date
     /// placeholders.
     pub backup: Option<PathBuf>,
+    /// Output file name template; None keeps the original name.
+    pub name: Option<String>,
 }
 
 impl Default for Folder {
@@ -35,6 +37,7 @@ impl Default for Folder {
             output: PathBuf::new(),
             original: Original::Backup,
             backup: None,
+            name: None,
         }
     }
 }
@@ -63,6 +66,8 @@ pub struct Config {
     /// Write debug detail (per-page decisions and timings) to the package
     /// log. Each file's own log always has it.
     pub debug_logging: bool,
+    /// Labels for finding the document date, per language code.
+    pub date_labels: std::collections::BTreeMap<String, crate::dates::Labels>,
     pub folders: Vec<Folder>,
 }
 
@@ -76,6 +81,7 @@ impl Default for Config {
             settle_seconds: 10,
             rescan_seconds: 300,
             debug_logging: false,
+            date_labels: crate::dates::default_labels(),
             folders: Vec::new(),
         }
     }
@@ -131,6 +137,9 @@ impl Config {
                 }
             }
             crate::template::validate(&f.output).map_err(|e| anyhow::anyhow!("folder {n}: output: {e}"))?;
+            if let Some(t) = &f.name {
+                crate::template::validate_name(t).map_err(|e| anyhow::anyhow!("folder {n}: file name: {e}"))?;
+            }
             if let Some(b) = &f.backup {
                 crate::template::validate(b).map_err(|e| anyhow::anyhow!("folder {n}: backup: {e}"))?;
             }

@@ -6,7 +6,7 @@ import { useConfig } from './useConfig'
 const { config, error, save } = useConfig()
 
 function addFolder() {
-  config.value?.folders.push({ enabled: true, input: '', output: '', original: 'backup', backup: '' })
+  config.value?.folders.push({ enabled: true, input: '', output: '', original: 'backup', backup: '', name: null })
 }
 
 function removeFolder(f: Folder) {
@@ -24,6 +24,11 @@ function removeFolder(f: Folder) {
       the date the file arrived, e.g. /volume1/documents/$YYYY-$MM.
     </p>
     <p class="muted">
+      For the date written in the document instead, use $DOC_YYYY, $DOC_YY, $DOC_MM and $DOC_DD; they fall back to the
+      arrival date when no date is found. File names may also use $NAME (the original name) and $TIME (the arrival
+      time), e.g. $DOC_YYYY-$DOC_MM-$DOC_DD $NAME.
+    </p>
+    <p class="muted">
       The package runs as the user <span class="mono">tesseract4dsm</span>, which needs read/write permission on these
       shared folders (Control Panel › Shared Folder › Edit › Permissions › System internal user).
     </p>
@@ -35,6 +40,14 @@ function removeFolder(f: Folder) {
       <input :id="`in-${i}`" v-model="f.input" type="text" placeholder="/volume1/documents/incoming" />
       <label :for="`out-${i}`">Output</label>
       <input :id="`out-${i}`" v-model="f.output" type="text" placeholder="/volume1/documents/$YYYY" />
+      <label :for="`name-${i}`">File name</label>
+      <input
+        :id="`name-${i}`"
+        :value="f.name ?? ''"
+        type="text"
+        placeholder="Same as the original"
+        @input="f.name = ($event.target as HTMLInputElement).value || null"
+      />
       <label :for="`orig-${i}`">Original</label>
       <div class="original">
         <select :id="`orig-${i}`" v-model="f.original">

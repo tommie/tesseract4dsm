@@ -206,6 +206,74 @@ fn page_content(doc: &Document, page_id: ObjectId) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// Extracts a page's text with word and line breaks.
+///
+/// `Document::extract_text` joins all text runs without separators, which
+/// merges e.g. "Beleg 0099184" and "01.04.2025" into "009918401.04.2025".
+/// Here every text positioning operator ends a word, and every text object a
+/// line, roughly like pdftotext. Form XObjects (and so our own OCR layer
+/// when grafted) are not followed; callers OCR those pages instead.
+pub fn page_text(doc: &Document, page_id: ObjectId) -> Result<String> {
+    let encodings: BTreeMap<Vec<u8>, lopdf::Encoding> = doc
+        .get_page_fonts(page_id)?
+        .into_iter()
+        .filter_map(|(name, font)| font.get_font_encoding(doc).ok().map(|e| (name, e)))
+        .collect();
+    let content = Content::decode(&page_content(doc, page_id)?)?;
+    let mut out = String::new();
+    let brk = |out: &mut String, c: char| {
+        if !out.is_empty() && !out.ends_with(char::is_whitespace) {
+            out.push(c);
+        }
+    };
+    let mut encoding = None;
+    // The y of the last Tm, to tell new lines from moves along a line.
+    let mut line_y: Option<f32> = None;
+    for op in &content.operations {
+        let show = |out: &mut String, obj: &Object, enc: Option<&lopdf::Encoding>| {
+            if let (Some(enc), Ok(bytes)) = (enc, obj.as_str()) {
+                out.push_str(&Document::decode_text(enc, bytes).unwrap_or_default());
+            }
+        };
+        match op.operator.as_str() {
+            "Tf" => encoding = op.operands.first().and_then(|o| o.as_name().ok()).and_then(|n| encodings.get(n)),
+            "Tj" => op.operands.iter().for_each(|o| show(&mut out, o, encoding)),
+            "'" | "\"" => {
+                brk(&mut out, '\n');
+                if let Some(o) = op.operands.last() {
+                    show(&mut out, o, encoding);
+                }
+            }
+            "TJ" => {
+                for el in op.operands.iter().filter_map(|o| o.as_array().ok()).flatten() {
+                    match el.as_float() {
+                        // A large negative adjustment is a gap between words.
+                        Ok(n) if n < -200.0 => brk(&mut out, ' '),
+                        Ok(_) => {}
+                        Err(_) => show(&mut out, el, encoding),
+                    }
+                }
+            }
+            // Vertical moves start a new line, so line-based heuristics (a
+            // letter's "Place, date" heading) work when a whole page is one
+            // text object.
+            "Td" | "TD" => {
+                let ty = op.operands.get(1).and_then(|o| o.as_float().ok()).unwrap_or(0.0);
+                brk(&mut out, if ty.abs() > 0.01 { '\n' } else { ' ' });
+            }
+            "Tm" => {
+                let y = op.operands.get(5).and_then(|o| o.as_float().ok());
+                let moved = y.zip(line_y).is_none_or(|(y, prev)| (y - prev).abs() > 0.5);
+                line_y = y;
+                brk(&mut out, if moved { '\n' } else { ' ' });
+            }
+            "T*" | "ET" => brk(&mut out, '\n'),
+            _ => {}
+        }
+    }
+    Ok(out)
+}
+
 /// Looks up an XObject by name in the page's resources (including inherited).
 fn find_xobject<'a>(doc: &'a Document, page_id: ObjectId, name: &[u8]) -> Result<&'a Stream> {
     let (direct, inherited) = doc.get_page_resources(page_id)?;
@@ -489,6 +557,31 @@ mod tests {
         // 200 px over 2 inches.
         assert_eq!(p.dpi, 100);
         assert_eq!(p.ctm, Matrix([144.0, 0.0, 0.0, 144.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn page_text_separates_runs() {
+        use lopdf::dictionary;
+        let (mut doc, page) = doc_with_content(
+            b"BT /F1 12 Tf 10 700 Td (Beleg 0099184) Tj 100 0 Td (01.04.2025) Tj ET BT /F1 12 Tf 10 680 Td [(Total) -400 (160)] TJ ET",
+        );
+        let font = doc.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica", "Encoding" => "WinAnsiEncoding",
+        });
+        let resources = doc.get_dictionary_mut(page).unwrap().get_mut(b"Resources").unwrap().as_dict_mut().unwrap();
+        resources.set("Font", dictionary! { "F1" => font });
+        assert_eq!(page_text(&doc, page).unwrap(), "Beleg 0099184 01.04.2025\nTotal 160\n");
+
+        // One text object for the whole page, lines placed with Td and Tm.
+        let (mut doc, page) = doc_with_content(
+            b"BT /F1 12 Tf 10 700 Td (A) Tj 0 -20 Td (B) Tj 1 0 0 1 10 600 Tm (C) Tj 1 0 0 1 90 600 Tm (D) Tj ET",
+        );
+        let font = doc.add_object(dictionary! {
+            "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica", "Encoding" => "WinAnsiEncoding",
+        });
+        let resources = doc.get_dictionary_mut(page).unwrap().get_mut(b"Resources").unwrap().as_dict_mut().unwrap();
+        resources.set("Font", dictionary! { "F1" => font });
+        assert_eq!(page_text(&doc, page).unwrap(), "A\nB\nC D\n");
     }
 
     #[test]

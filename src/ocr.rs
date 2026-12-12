@@ -4,6 +4,7 @@
 //! single multi-page PDF, and on the DS1513+ one page takes ~40 s on one
 //! thread, while 2-4 threads give near-linear throughput gains.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -45,6 +46,7 @@ struct PageOutcome {
     rotate_cw: Option<u32>,
     mean_conf: i32,
     text: String,
+    languages: BTreeMap<String, usize>,
 }
 
 /// A fixed set of threads, each owning one Tesseract engine.
@@ -160,7 +162,13 @@ fn run_task(engine: &mut Engine, cfg: &EngineConfig, task: &Task) -> Result<Page
             (Some((d, c)), Some(_)) => format!("needs {d}° clockwise (confidence {c:.1})"),
         },
     );
-    Ok(PageOutcome { index: task.index, rotate_cw: r.rotate, mean_conf: r.mean_conf, text: r.text })
+    Ok(PageOutcome {
+        index: task.index,
+        rotate_cw: r.rotate,
+        mean_conf: r.mean_conf,
+        text: r.text,
+        languages: r.languages,
+    })
 }
 
 /// Per-page result, for logs and the status UI.
@@ -172,9 +180,13 @@ pub struct PageReport {
     pub confidence: Option<i32>,
     pub chars: Option<usize>,
     pub rotated_to: Option<u32>,
-    /// The recognized text, for the `ocr` command; not stored with jobs.
+    /// The recognized text (or the page's existing text if not OCR'd), for
+    /// finding the document date; not stored with jobs.
     #[serde(skip)]
     pub text: String,
+    /// Words recognized per language model.
+    #[serde(default)]
+    pub languages: BTreeMap<String, usize>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -236,7 +248,7 @@ pub fn process(
     };
     if previous.same_ocr(&current) {
         log::info!("already OCR'd with the current settings; keeping it");
-        let pages = doc
+        let mut pages: Vec<PageReport> = doc
             .get_pages()
             .keys()
             .map(|&page| PageReport {
@@ -246,8 +258,10 @@ pub fn process(
                 chars: None,
                 rotated_to: None,
                 text: String::new(),
+                languages: BTreeMap::new(),
             })
             .collect();
+        fill_existing_text(&doc, &mut pages);
         let report = DocReport {
             pages,
             seconds: started.elapsed().as_secs_f64(),
@@ -260,6 +274,19 @@ pub fn process(
     let (out, mut report) = process_revision(pool, original, doc, workdir, opts, progress)?;
     report.previous_ocr = Some(PreviousOcr { settings: previous.describe(), action: "replaced".into() });
     Ok((out, report))
+}
+
+/// Fills in the text of pages that weren't OCR'd from the PDF itself (born-
+/// digital pages, or our own earlier OCR), so the document date can be found
+/// for those too. Best effort: lopdf can't decode every font encoding.
+fn fill_existing_text(doc: &Document, pages: &mut [PageReport]) {
+    for p in pages.iter_mut().filter(|p| p.skipped.is_some() && p.text.is_empty()) {
+        let Some(&page_id) = doc.get_pages().get(&p.page) else { continue };
+        match pdf::page_text(doc, page_id) {
+            Ok(t) => p.text = t,
+            Err(e) => log::debug!("page {}: cannot extract existing text: {e}", p.page),
+        }
+    }
 }
 
 /// What `process` does besides the default.
@@ -296,6 +323,7 @@ fn process_revision(
             chars: None,
             rotated_to: None,
             text: String::new(),
+            languages: BTreeMap::new(),
         };
         match pdf::classify_page(&doc, page_id, opts.ignore_existing_text) {
             PageKind::Image(p) => {
@@ -311,6 +339,7 @@ fn process_revision(
         reports.push(report);
     }
 
+    fill_existing_text(&doc, &mut reports);
     if image_pages.is_empty() {
         return Ok((
             input.to_vec(),
@@ -362,6 +391,7 @@ fn process_revision(
         report.confidence = Some(outcome.mean_conf);
         report.chars = Some(outcome.text.trim().chars().count());
         report.text = outcome.text;
+        report.languages = outcome.languages;
         report.rotated_to = rotate;
         ocr_pages.push(OcrPage { page_id: *page_id, ctm: *ctm, text_doc, rotate });
     }

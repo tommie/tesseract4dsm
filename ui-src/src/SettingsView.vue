@@ -1,9 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { getStatus, type ModelSet, type Status } from './api'
 import DurationInput from './DurationInput.vue'
 import SaveBar from './SaveBar.vue'
 import { useConfig } from './useConfig'
+import { languageNames } from './languages'
+import LabelList from './LabelList.vue'
 
 const { config, installed, error, save } = useConfig()
 
@@ -52,28 +54,34 @@ function toggleLanguage(lang: string, on: boolean) {
   languages.value = on ? [...languages.value, lang] : languages.value.filter((l) => l !== lang)
 }
 
+// Languages with date labels: those in use, plus any with labels set.
+const labelLanguages = computed(() => {
+  const all = new Set([...languages.value, ...Object.keys(config.value?.date_labels ?? {})])
+  return [...all].sort((a, b) => (languageNames[a] ?? a).localeCompare(languageNames[b] ?? b))
+})
+
+// Languages without labels yet get empty lists to edit; created here rather
+// than while rendering.
+watch(
+  labelLanguages,
+  (langs) => {
+    const labels = config.value?.date_labels
+    if (!labels) return
+    for (const l of langs) labels[l] ??= { document: [], other: [] }
+  },
+  { immediate: true },
+)
+
+function labelsFor(lang: string) {
+  return config.value!.date_labels[lang]!
+}
+
 // Languages not in use, by name. Used ones keep the order they were added in.
 const available = computed(() =>
   installed.value
     .filter((l) => !languages.value.includes(l))
     .sort((a, b) => (languageNames[a] ?? a).localeCompare(languageNames[b] ?? b)),
 )
-
-// Language codes are what Tesseract uses; names make the list readable.
-const languageNames: Record<string, string> = {
-  dan: 'Danish',
-  deu: 'German',
-  eng: 'English',
-  fin: 'Finnish',
-  fra: 'French',
-  ita: 'Italian',
-  nld: 'Dutch',
-  nor: 'Norwegian',
-  pol: 'Polish',
-  por: 'Portuguese',
-  spa: 'Spanish',
-  swe: 'Swedish',
-}
 </script>
 
 <template>
@@ -111,6 +119,30 @@ const languageNames: Record<string, string> = {
         <span v-if="!available.length" class="muted">All installed languages are used.</span>
       </div>
     </div>
+
+    <h2>Document dates</h2>
+    <p class="muted">
+      The date in a document is the one after a label such as "Invoice date". Dates after other labels, like due dates,
+      are never used. Only the labels of the languages found in a document apply. Separate labels with commas.
+    </p>
+    <table class="date-labels">
+      <thead>
+        <tr>
+          <th>Language</th>
+          <th>Labels of the document date</th>
+          <th>Labels of other dates</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="l in labelLanguages" :key="l">
+          <td>{{ languageNames[l] ?? l }}</td>
+          <td>
+            <LabelList v-model="labelsFor(l).document" :label="`${languageNames[l] ?? l} document date labels`" />
+          </td>
+          <td><LabelList v-model="labelsFor(l).other" :label="`${languageNames[l] ?? l} other date labels`" /></td>
+        </tr>
+      </tbody>
+    </table>
 
     <h2>OCR models</h2>
     <div class="models">
@@ -182,6 +214,10 @@ const languageNames: Record<string, string> = {
   background: #e6f3fd;
   border-color: var(--accent);
   color: var(--accent);
+}
+
+.date-labels td:first-child {
+  white-space: nowrap;
 }
 
 .models {

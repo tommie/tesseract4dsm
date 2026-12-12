@@ -55,6 +55,8 @@ pub struct Details {
     pub temp_output: Option<String>,
     /// Set when the user asked to process the file again.
     pub retried: Option<bool>,
+    /// The date found in the document, if any.
+    pub document_date: Option<crate::dates::Found>,
 }
 
 #[derive(Debug, Clone, Serialize)]

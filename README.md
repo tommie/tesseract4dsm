@@ -24,7 +24,16 @@ mode, as a single static binary without Docker or Python.
   (the original bytes are a prefix of the output). If the file was edited
   after OCR, it is left alone.
 - The OCR'd file goes to the output folder (which may contain `$YYYY`, `$YY`,
-  `$MM`, `$DD` from the file's arrival date). The original is moved to a
+  `$MM`, `$DD` and `$TIME` from the file's arrival, and `$DOC_YYYY`,
+  `$DOC_YY`, `$DOC_MM`, `$DOC_DD` from the document's date). A folder can
+  also set an output file name template, e.g.
+  `$DOC_YYYY-$DOC_MM-$DOC_DD $NAME` (`$NAME` is the original name).
+- The document date is the first date right after one of the configured
+  labels (Settings › Document dates, per language, e.g. "Fakturadatum",
+  "Invoice date"); dates after labels of other dates ("Due date") are never
+  used. Only the labels of languages Tesseract recognized in the document
+  apply. Without a labeled date, `$DOC_` placeholders use the arrival date:
+  unlabeled dates are too often irrelevant to guess from. The original is moved to a
   backup folder or deleted. Failures go to `<input>/failed/`.
 
 ## OCR models

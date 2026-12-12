@@ -6,6 +6,12 @@ export interface Folder {
   output: string
   original: 'backup' | 'delete'
   backup: string | null
+  name: string | null
+}
+
+export interface DateLabels {
+  document: string[]
+  other: string[]
 }
 
 export type ModelSet = 'fast' | 'standard' | 'best'
@@ -18,6 +24,7 @@ export interface Config {
   settle_seconds: number
   rescan_seconds: number
   debug_logging: boolean
+  date_labels: Record<string, DateLabels>
   folders: Folder[]
 }
 
@@ -27,6 +34,7 @@ export interface PageReport {
   confidence: number | null
   chars: number | null
   rotated_to: number | null
+  languages?: Record<string, number>
 }
 
 export interface Job {
@@ -44,6 +52,7 @@ export interface Job {
     report?: { pages: PageReport[]; seconds: number; previous_ocr?: { settings: string; action: string } | null }
     original_moved_to?: string
     retried?: boolean
+    document_date?: { date: string; reason: string } | null
   }
   has_log: boolean
 }
