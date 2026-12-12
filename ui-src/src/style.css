@@ -16,8 +16,17 @@
   background: var(--bg);
 }
 
+html,
 body {
+  height: 100%;
   margin: 0;
+}
+
+/* Tabs, scrolling content and footer stack in the window. */
+#app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
 }
 
 /* Section headings, like DSM's fieldset titles. */

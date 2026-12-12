@@ -81,7 +81,7 @@ const available = computed(() =>
 
 <template>
   <p v-if="!config && !error" class="muted">Loading…</p>
-  <form v-if="config" @submit.prevent="save">
+  <form v-if="config" id="config-form" @submit.prevent="save">
     <h2>Languages</h2>
     <p class="muted">Each extra language makes OCR slower. Select only the ones your documents use.</p>
     <div class="tags">

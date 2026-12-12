@@ -59,8 +59,8 @@ onMounted(refresh)
 }
 
 .log {
-  /* Fill the window below the tabs and buttons, without page scrolling. */
-  height: calc(100vh - 140px);
+  /* Fill the content area below the buttons, without scrolling it. */
+  height: calc(100vh - 100px);
   box-sizing: border-box;
   overflow: auto;
   margin: 0;

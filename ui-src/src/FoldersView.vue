@@ -49,7 +49,7 @@ function remove() {
 
 <template>
   <p v-if="!config && !error" class="muted">Loading…</p>
-  <form v-if="config" @submit.prevent="save">
+  <form v-if="config" id="config-form" @submit.prevent="save">
     <div class="toolbar">
       <button type="button" @click="create">Create</button>
       <button type="button" :disabled="selected === null" @click="remove">Delete</button>

@@ -15,12 +15,15 @@ const tab = ref<'status' | 'folders' | 'settings' | 'log'>('status')
     <button :class="{ active: tab === 'settings' }" @click="tab = 'settings'">Settings</button>
     <button :class="{ active: tab === 'log' }" @click="tab = 'log'">Log</button>
   </nav>
+  <!-- Only the content scrolls; forms put their Reset/Apply bar in the
+       footer (see SaveBar), so it never covers content, as in DSM. -->
   <main>
     <StatusView v-if="tab === 'status'" />
     <FoldersView v-else-if="tab === 'folders'" />
     <SettingsView v-else-if="tab === 'settings'" />
     <LogView v-else />
   </main>
+  <footer id="footer"></footer>
 </template>
 
 <style scoped>
@@ -50,6 +53,13 @@ nav button.active {
 }
 
 main {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
   padding: 0 16px 16px;
+}
+
+footer:empty {
+  display: none;
 }
 </style>
