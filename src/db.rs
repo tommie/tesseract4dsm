@@ -59,6 +59,9 @@ pub struct Details {
     pub document_date: Option<crate::dates::Found>,
     /// The arrival time used for placeholders and where it came from.
     pub arrival: Option<String>,
+    /// Set when the daemon was stopped (package stop or upgrade) during the
+    /// job, as opposed to crashing.
+    pub stopped: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -177,6 +180,16 @@ impl Db {
         Ok(jobs)
     }
 
+    /// Marks running jobs as stopped on purpose, so the interruption isn't
+    /// taken for a crash.
+    pub fn mark_running_stopped(&self) -> Result<()> {
+        self.conn.execute(
+            "UPDATE jobs SET details = json_set(details, '$.stopped', json('true')) WHERE status = 'running'",
+            [],
+        )?;
+        Ok(())
+    }
+
     pub fn set_log(&self, id: i64, log: &str) -> Result<()> {
         self.conn.execute("UPDATE jobs SET log = ?2 WHERE id = ?1", params![id, log])?;
         Ok(())
@@ -191,7 +204,8 @@ impl Db {
     pub fn interrupted_count(&self, input: &str, size: u64, mtime_ns: i64) -> Result<i64> {
         Ok(self.conn.query_row(
             "SELECT COUNT(*) FROM jobs WHERE status = 'interrupted' AND input = ?1
-               AND json_extract(details, '$.size') = ?2 AND json_extract(details, '$.mtime_ns') = ?3",
+               AND json_extract(details, '$.size') = ?2 AND json_extract(details, '$.mtime_ns') = ?3
+               AND IFNULL(json_extract(details, '$.stopped'), 0) = 0",
             params![input, size as i64, mtime_ns],
             |r| r.get(0),
         )?)
@@ -289,6 +303,12 @@ mod tests {
             db.interrupt_running().unwrap();
         }
         assert_eq!(db.interrupted_count("/in/crash.pdf", 5, 7).unwrap(), 2);
+        // A job stopped on purpose (package stop/upgrade) is not a crash.
+        db.start(Path::new("/in/crash.pdf"), &fp).unwrap();
+        db.mark_running_stopped().unwrap();
+        let stopped = db.interrupt_running().unwrap();
+        assert_eq!(db.interrupted_count("/in/crash.pdf", 5, 7).unwrap(), 2);
+        assert_eq!(db.get(stopped[0].id).unwrap().unwrap().details.stopped, Some(true));
         assert_eq!(db.interrupted_count("/in/crash.pdf", 5, 8).unwrap(), 0);
 
         db.block(Path::new("/in/x.pdf"), 1, 2, "why").unwrap();

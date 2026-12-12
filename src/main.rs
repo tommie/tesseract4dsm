@@ -62,6 +62,7 @@ fn cmd_daemon(args: Vec<String>) -> Result<()> {
         logging::set_file(log.clone()).with_context(|| format!("opening {}", log.display()))?;
     }
     let workdir = a.remove("tmp").unwrap_or_else(|| var.join("tmp"));
+    daemon::exit_on_signals(var.join("jobs.sqlite"))?;
     let mut d = daemon::Daemon::new(daemon::Paths {
         config: var.join("config.json"),
         db: var.join("jobs.sqlite"),

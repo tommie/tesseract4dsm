@@ -15,5 +15,6 @@ regex = "1.13.2"
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+signal-hook = "0.4"
 zune-core = "0.5.4"
 zune-jpeg = "0.5"

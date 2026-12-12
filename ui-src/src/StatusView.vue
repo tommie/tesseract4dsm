@@ -160,7 +160,11 @@ const statusLabel: Record<Job['status'], string> = {
           <tr class="job" @click="expanded = expanded === j.id ? null : j.id">
             <td :title="j.input">{{ baseName(j.input) }}</td>
             <td>
-              <span class="result"><StatusIcon :status="j.status" />{{ statusLabel[j.status] }}</span>
+              <span class="result"
+                ><StatusIcon :status="j.status" />{{
+                  j.status === 'interrupted' && j.details.stopped ? 'Stopped' : statusLabel[j.status]
+                }}</span
+              >
             </td>
             <td>{{ pages(j) }}</td>
             <td>{{ when(j.started_at) }}</td>

@@ -119,12 +119,34 @@ fn fingerprint(path: &Path) -> std::io::Result<Fingerprint> {
     Ok((m.len(), mtime_ns(m.modified()?)))
 }
 
+/// Exits cleanly on SIGTERM (package stop or upgrade) or SIGINT, marking
+/// the running job as stopped first. Without this, every upgrade during a
+/// long file would count towards the crash guard (`MAX_CRASHES`).
+pub fn exit_on_signals(db: PathBuf) -> Result<()> {
+    use signal_hook::consts::{SIGINT, SIGTERM};
+    let mut signals = signal_hook::iterator::Signals::new([SIGTERM, SIGINT]).context("installing signal handlers")?;
+    std::thread::Builder::new().name("signals".into()).spawn(move || {
+        if let Some(sig) = signals.forever().next() {
+            log::info!("stopping on signal {sig}");
+            if let Err(e) = Db::open(&db).and_then(|db| db.mark_running_stopped()) {
+                log::error!("cannot mark the running job as stopped: {e:#}");
+            }
+            std::process::exit(0);
+        }
+    })?;
+    Ok(())
+}
+
 impl Daemon {
     pub fn new(paths: Paths) -> Result<Daemon> {
         fs::create_dir_all(&paths.workdir).with_context(|| format!("creating {}", paths.workdir.display()))?;
         let db = Db::open(&paths.db)?;
         for mut job in db.interrupt_running()? {
-            log::warn!("job {} for {} was interrupted", job.id, job.input);
+            if job.details.stopped == Some(true) {
+                log::info!("job {} for {} was stopped; it will be processed again", job.id, job.input);
+            } else {
+                log::warn!("job {} for {} was interrupted", job.id, job.input);
+            }
             if let Some(tmp) = &job.details.temp_output {
                 let _ = fs::remove_file(tmp);
             }
