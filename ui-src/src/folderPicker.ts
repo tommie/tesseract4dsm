@@ -20,12 +20,43 @@ export function canPickFolders(): boolean {
 }
 
 /**
- * Lets the user choose a folder; resolves to its full path (e.g.
+ * The chooser's start folder for a field value: share-relative (the chooser
+ * doesn't know volumes), and cut before the first part with a placeholder,
+ * e.g. "/volume1/documents/$YYYY-$MM" opens at "/documents".
+ */
+export function startPath(value: string): string {
+  const parts: string[] = []
+  for (const p of value
+    .trim()
+    .split('/')
+    .filter((p) => p.length > 0)) {
+    if (p.includes('$')) break
+    parts.push(p)
+  }
+  if (parts[0] && /^volume\d+$/.test(parts[0])) parts.shift()
+  return parts.length ? `/${parts.join('/')}` : ''
+}
+
+/**
+ * The chosen folder plus the placeholder part of the old value, so choosing
+ * a new base for "/volume1/documents/$YYYY-$MM" keeps "/$YYYY-$MM".
+ */
+export function keepPlaceholders(chosen: string, old: string): string {
+  const parts = old
+    .trim()
+    .split('/')
+    .filter((p) => p.length > 0)
+  const first = parts.findIndex((p) => p.includes('$'))
+  return first < 0 ? chosen : [chosen.replace(/\/+$/, ''), ...parts.slice(first)].join('/')
+}
+
+/**
+ * Lets the user choose a folder, starting at `current` if set; resolves to its full path (e.g.
  * "/volume1/documents/incoming"), or null if cancelled. The chooser browses
  * with the logged-in user's permissions, not the package's; saving checks
  * that the package can access the folder.
  */
-export function pickFolder(title: string): Promise<string | null> {
+export function pickFolder(title: string, current = ''): Promise<string | null> {
   const syno = dsm()
   const owner = syno.SDS.AppMgr.getByAppName(APP)[0].window
   return new Promise((resolve) => {
@@ -40,6 +71,7 @@ export function pickFolder(title: string): Promise<string | null> {
       owner,
       title,
       usage: { type: 'chooseDir' },
+      gotoPath: startPath(current),
       folderToolbar: true,
       needrw: true,
       // Hide DSM's system folders (#recycle, #snapshot, @eaDir): never

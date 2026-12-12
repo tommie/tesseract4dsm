@@ -2,13 +2,14 @@
 import type { Folder } from './api'
 import SaveBar from './SaveBar.vue'
 import { useConfig } from './useConfig'
-import { canPickFolders, pickFolder } from './folderPicker'
+import { canPickFolders, keepPlaceholders, pickFolder } from './folderPicker'
 
 const pickable = canPickFolders()
 
 async function browse(f: Folder, field: 'input' | 'output' | 'backup', title: string) {
-  const path = await pickFolder(title)
-  if (path) f[field] = path
+  const old = f[field] ?? ''
+  const path = await pickFolder(title, old)
+  if (path) f[field] = keepPlaceholders(path, old)
 }
 
 const { config, error, save } = useConfig()
