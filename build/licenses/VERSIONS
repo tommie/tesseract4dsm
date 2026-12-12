@@ -1,0 +1,8 @@
+# The Alpine package versions these license texts were taken from (upstream
+# tags: musl v1.2.6, zlib v1.4, libpng v1.6.59, gcc releases/gcc-15.2.0).
+# build/notices.sh fails when the build image has other versions: fetch
+# the new texts and update this list.
+musl 1.2.6
+zlib 1.4
+libpng 1.6.59
+gcc 15.2.0

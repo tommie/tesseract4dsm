@@ -8,6 +8,16 @@ out=$1
 here=$(cd "$(dirname "$0")/.." && pwd)
 cd "$here"
 
+# The C libraries' license texts are committed (Alpine ships none), so they
+# must belong to the versions in the image.
+grep -v '^#' build/licenses/VERSIONS | while read -r pkg want; do
+    got=$(apk info -d "$pkg" 2>/dev/null | sed -n "1s/^$pkg-\(.*\)-r[0-9]* description:.*/\1/p")
+    if [ "$got" != "$want" ]; then
+        echo "build/licenses: $pkg is $got in the build image, but the license text is for $want" >&2
+        exit 1
+    fi
+done
+
 section() {
     printf '\n==============================================================================\n%s\n==============================================================================\n\n' "$1"
 }
