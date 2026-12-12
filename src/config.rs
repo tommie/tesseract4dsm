@@ -91,7 +91,16 @@ impl Config {
     /// Loads the config, or returns the default if the file doesn't exist.
     pub fn load(path: &Path) -> Result<Config> {
         match std::fs::read(path) {
-            Ok(b) => serde_json::from_slice(&b).with_context(|| format!("parsing {}", path.display())),
+            Ok(b) => {
+                let mut c: Config =
+                    serde_json::from_slice(&b).with_context(|| format!("parsing {}", path.display()))?;
+                // Configs saved before a language got built-in labels lack
+                // them; add those without touching the user's own.
+                for (lang, labels) in crate::dates::default_labels() {
+                    c.date_labels.entry(lang).or_insert(labels);
+                }
+                Ok(c)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
             Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
         }
@@ -161,6 +170,18 @@ impl Config {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_default_labels_are_merged() {
+        let dir = std::env::temp_dir().join(format!("t4d-config-merge-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("config.json");
+        std::fs::write(&path, r#"{"date_labels":{"swe":{"document":["mitt"],"other":[]}}}"#).unwrap();
+        let c = Config::load(&path).unwrap();
+        assert_eq!(c.date_labels["swe"].document, vec!["mitt"], "user labels kept");
+        assert!(c.date_labels.contains_key("fra"), "new defaults added");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn missing_fields_use_defaults() {

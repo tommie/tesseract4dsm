@@ -38,13 +38,132 @@ pub struct Labels {
     pub other: Vec<String>,
 }
 
-/// Built-in labels, per Tesseract language code. Users can edit them.
+/// Built-in labels for the bundled languages, per Tesseract language code.
+/// Users can edit them in Settings.
 pub fn default_labels() -> BTreeMap<String, Labels> {
     let set = |document: &[&str], other: &[&str]| Labels {
         document: document.iter().map(|s| (*s).to_owned()).collect(),
         other: other.iter().map(|s| (*s).to_owned()).collect(),
     };
     BTreeMap::from([
+        (
+            "dan".to_owned(),
+            set(
+                &["fakturadato", "udstedelsesdato", "købsdato", "dato"],
+                &[
+                    "forfaldsdato",
+                    "betalingsfrist",
+                    "betales senest",
+                    "leveringsdato",
+                    "fødselsdato",
+                    "født",
+                    "gyldig",
+                    "periode",
+                ],
+            ),
+        ),
+        (
+            "nor".to_owned(),
+            set(
+                &["fakturadato", "utstedelsesdato", "kjøpsdato", "dato"],
+                &[
+                    "forfallsdato",
+                    "forfall",
+                    "betalingsfrist",
+                    "betales innen",
+                    "leveringsdato",
+                    "fødselsdato",
+                    "født",
+                    "gyldig",
+                    "periode",
+                ],
+            ),
+        ),
+        (
+            "fin".to_owned(),
+            set(
+                &["laskun päivämäärä", "laskun päiväys", "laskupäivä", "päivämäärä", "päiväys", "pvm"],
+                &[
+                    "eräpäivä",
+                    "eräpvm",
+                    "maksettava viimeistään",
+                    "toimituspäivä",
+                    "syntymäaika",
+                    "syntynyt",
+                    "voimassa",
+                    "ajanjakso",
+                ],
+            ),
+        ),
+        (
+            "fra".to_owned(),
+            set(
+                &["date de facture", "date de facturation", "date d'émission", "fait le", "date"],
+                &[
+                    "date d'échéance",
+                    "échéance",
+                    "à payer avant",
+                    "payable avant",
+                    "date de livraison",
+                    "date de naissance",
+                    "né le",
+                    "née le",
+                    "valable jusqu'au",
+                    "période",
+                ],
+            ),
+        ),
+        (
+            "spa".to_owned(),
+            set(
+                &["fecha de factura", "fecha de emisión", "fecha de expedición", "fecha"],
+                &[
+                    "fecha de vencimiento",
+                    "vencimiento",
+                    "pagar antes de",
+                    "fecha de entrega",
+                    "fecha de nacimiento",
+                    "nacido el",
+                    "nacida el",
+                    "válido hasta",
+                    "periodo",
+                    "período",
+                ],
+            ),
+        ),
+        (
+            "ita".to_owned(),
+            set(
+                &["data fattura", "data documento", "data di emissione", "data"],
+                &[
+                    "data di scadenza",
+                    "scadenza",
+                    "da pagare entro",
+                    "data di consegna",
+                    "data di nascita",
+                    "nato il",
+                    "nata il",
+                    "valido fino al",
+                    "periodo",
+                ],
+            ),
+        ),
+        (
+            "nld".to_owned(),
+            set(
+                &["factuurdatum", "uitgiftedatum", "aankoopdatum", "datum"],
+                &[
+                    "vervaldatum",
+                    "te betalen voor",
+                    "uiterlijk betalen",
+                    "leveringsdatum",
+                    "geboortedatum",
+                    "geboren",
+                    "geldig tot",
+                    "periode",
+                ],
+            ),
+        ),
         (
             "swe".to_owned(),
             set(
@@ -351,6 +470,21 @@ mod tests {
         assert_eq!(pick("Datum 2025-01-02 förfallodatum 2025-01-30"), Some("2025-01-02".into()));
         // The first labeled date wins.
         assert_eq!(pick("Datum 2025-01-02\nDatum 2025-01-05"), Some("2025-01-02".into()));
+    }
+
+    #[test]
+    fn defaults_cover_bundled_languages() {
+        // Keep in sync with LANGS in build/spk.sh.
+        let defaults = default_labels();
+        for lang in ["eng", "swe", "deu", "dan", "nor", "fin", "fra", "spa", "ita", "nld"] {
+            let l = defaults.get(lang).unwrap_or_else(|| panic!("no labels for {lang}"));
+            assert!(!l.document.is_empty() && !l.other.is_empty(), "{lang}");
+        }
+        // Longer labels of other dates beat shorter document-date labels.
+        let fr = BTreeMap::from([("fra".to_owned(), 100)]);
+        let pick = |t: &str| find(&[t], &fr, &defaults, TODAY).map(|(_, f)| f.date);
+        assert_eq!(pick("Date d'échéance : 12/03/2025"), None);
+        assert_eq!(pick("Date de facture : 02/03/2025"), Some("2025-03-02".into()));
     }
 
     #[test]

@@ -54,11 +54,10 @@ function toggleLanguage(lang: string, on: boolean) {
   languages.value = on ? [...languages.value, lang] : languages.value.filter((l) => l !== lang)
 }
 
-// Languages with date labels: those in use, plus any with labels set.
-const labelLanguages = computed(() => {
-  const all = new Set([...languages.value, ...Object.keys(config.value?.date_labels ?? {})])
-  return [...all].sort((a, b) => (languageNames[a] ?? a).localeCompare(languageNames[b] ?? b))
-})
+// Date labels are shown for the languages in use; others don't apply.
+const labelLanguages = computed(() =>
+  [...languages.value].sort((a, b) => (languageNames[a] ?? a).localeCompare(languageNames[b] ?? b)),
+)
 
 // Languages without labels yet get empty lists to edit; created here rather
 // than while rendering.
