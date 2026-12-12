@@ -141,11 +141,12 @@ const available = computed(() =>
 
     <h2>OCR models</h2>
     <div class="models">
-      <label v-for="m in modelSets" :key="m.id" class="check">
+      <label v-for="m in modelSets" :key="m.id" class="check model">
         <input v-model="config.models" type="radio" name="models" :value="m.id" />
-        <span
-          ><strong>{{ m.name }}</strong> <span class="muted">{{ m.hint }}</span></span
-        >
+        <span class="model-text">
+          <strong>{{ m.name }}</strong>
+          <span class="hint">{{ m.hint }}</span>
+        </span>
       </label>
     </div>
     <p v-if="state?.models_download" class="muted">
@@ -232,7 +233,24 @@ const available = computed(() =>
 
 .models {
   display: grid;
-  gap: 2px;
+  gap: 8px;
+}
+
+/* Name over hint; the hints start at the same place, under the names, and
+   the radio sits beside the name line. */
+.model {
+  align-items: flex-start;
+}
+
+.model-text {
+  display: grid;
+  line-height: 20px;
+}
+
+.model-text .hint {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 16px;
 }
 
 .fields input[type='number'] {

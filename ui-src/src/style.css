@@ -70,12 +70,43 @@ select {
   box-sizing: border-box;
 }
 
+/* DSM draws checkboxes and radios from SVG sprites with one 20px state per
+   row. DSM serves this page, so we use its own sprites rather than copies;
+   the inputs stay native for keyboard use and accessibility. */
 input[type='checkbox'],
 input[type='radio'] {
-  accent-color: var(--accent);
-  width: 16px;
-  height: 16px;
+  appearance: none;
+  flex: none;
+  width: 20px;
+  height: 20px;
   margin: 0;
+  background: url('/scripts/ext-3/ux/images/svg/checkbox.svg') 0 0 no-repeat;
+  cursor: pointer;
+}
+
+input[type='radio'] {
+  background-image: url('/scripts/ext-3/ux/images/svg/radio_button.svg');
+}
+
+input:is([type='checkbox'], [type='radio']):is(:hover, :focus-visible) {
+  background-position: 0 -20px;
+}
+
+input:is([type='checkbox'], [type='radio']):checked {
+  background-position: 0 -60px;
+}
+
+input:is([type='checkbox'], [type='radio']):checked:is(:hover, :focus-visible) {
+  background-position: 0 -80px;
+}
+
+input:is([type='checkbox'], [type='radio']):disabled {
+  background-position: 0 -40px;
+  cursor: default;
+}
+
+input:is([type='checkbox'], [type='radio']):checked:disabled {
+  background-position: 0 -100px;
 }
 
 input[type='text'] {
@@ -110,7 +141,7 @@ button.primary {
 .check {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-height: 28px;
   margin-left: calc(-1 * var(--check-indent));
 }
@@ -118,7 +149,8 @@ button.primary {
 /* Form sections are indented by a box and its gap, for the hanging boxes;
    headings stay at the edge, like DSM's section titles. */
 :root {
-  --check-indent: 26px;
+  /* DSM: a 20px box and an 8px gap before the label. */
+  --check-indent: 28px;
 }
 
 form {
