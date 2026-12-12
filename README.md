@@ -5,6 +5,8 @@ dropped into watched folders, so DSM's Universal Search can index them. It
 does what [ocrmypdf](https://github.com/ocrmypdf/OCRmyPDF) does in its default
 mode, as a single static binary without Docker or Python.
 
+![The Status tab, processing a scan](docs/status.png)
+
 ## Installing
 
 Needs DSM 7.0 or later on an Intel or AMD (x86-64) DiskStation; ARM models
@@ -36,15 +38,16 @@ aren't supported yet.
   makes OCR slower), the labels that precede a document's date, the model
   set, and how many pages are processed at once.
 - **Status** shows the file being processed, the files waiting, and the
-  history, with each run's log; failed files can be retried. **Log** shows
-  the package's log.
+  history, with each run's log. Retry on a failed file is a shortcut for
+  moving it from `failed/` back into its input folder.
+- **Log** shows the package's log.
 
 ![The Settings tab](docs/settings.png)
 
 ## Behaviour
 
 - Each configured input folder is watched with inotify, plus a periodic
-  rescan (DSM allows only 8192 inotify watches per user, and events can be
+  rescan (DSM allows only 8,192 inotify watches per user, and events can be
   missed). A PDF is processed once its size and mtime have been stable for
   `settle_seconds`.
 - Pages that are exactly one image (what scanners produce) are OCR'd with
@@ -104,7 +107,9 @@ last use, refreshed daily while in use).
 - The package log (`/var/packages/tesseract4dsm/var/daemon.log`) is shown on
   the Log tab. The daemon rotates it at 5 MB, keeping one old file.
   "Detailed logging" in Settings adds the debug detail to it.
-- Failed and interrupted jobs have a Retry button.
+- Failed and interrupted jobs have a Retry button, once per job. For a failed
+  file it is a shortcut for moving the file from `failed/` back into the
+  input folder; an interrupted file is still there and is processed again.
 
 ## Design notes
 
@@ -123,9 +128,6 @@ last use, refreshed daily while in use).
   depend on DSM's glibc (2.26 on DSM 7.1).
 - **Images are decoded in Rust** (zune-jpeg, hayro-ccitt, hayro-jbig2), so
   Leptonica needs only zlib and libpng.
-- **Speed on the DS1513+:** ~38 s per A4 page at 300 dpi with
-  `swe+deu+eng` on one thread, ~12 s per page with 4 threads (~130 MB RAM
-  per thread). Every extra language costs time; English alone is ~16 s.
 
 ## Building
 
