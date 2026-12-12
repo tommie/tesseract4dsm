@@ -12,5 +12,8 @@ TMP="/var/packages/$PKG/tmp"
 LOG="$VAR/daemon.log"
 
 export RUST_LOG="${RUST_LOG:-info}"
+# The daemon appends to $LOG itself (and rotates it); the redirect catches
+# panics. Nothing reads the file, so SC2094 doesn't apply.
+# shellcheck disable=SC2094
 exec "$DEST/bin/tesseract4dsm" daemon --var "$VAR" --tmp "$TMP" --tessdata "$DEST/share/tessdata" \
     --log "$LOG" >>"$LOG" 2>&1 </dev/null

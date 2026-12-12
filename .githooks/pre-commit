@@ -1,0 +1,7 @@
+#!/bin/sh
+# Enable with: git config core.hooksPath .githooks
+#
+# Checks the working tree rather than only the staged content, which is
+# simpler and right for the usual "commit everything" flow; stash unstaged
+# changes first when committing partially.
+exec "$(git rev-parse --show-toplevel)/build/check.sh"

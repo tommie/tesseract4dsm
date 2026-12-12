@@ -200,7 +200,7 @@ mod tests {
         log::debug!("captured line");
         let got = take_capture();
         assert!(got.contains("DEBUG captured line"), "{got:?}");
-        log::info!("not captured");
+        log::debug!("not captured");
         assert_eq!(take_capture(), "");
     }
 }

@@ -52,6 +52,6 @@ ARG RUST_VERSION=stable
 ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:$PATH \
     TESSERACT_PREFIX=/opt/static
 RUN curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain ${RUST_VERSION} \
-      --default-host x86_64-unknown-linux-musl \
+      --default-host x86_64-unknown-linux-musl --component rustfmt,clippy \
  && rustc --version
 WORKDIR /src/app

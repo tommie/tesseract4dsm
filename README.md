@@ -66,10 +66,21 @@ Needs Docker, Node.js and curl.
 
 ```sh
 ./build/spk.sh             # -> dist/tesseract4dsm-<version>-<build>.spk
-./build/cargo.sh test      # Rust tests inside the build container
 ```
 
 `LANGS="osd eng swe"` selects bundled languages (`tessdata_fast` models).
+
+## Development
+
+```sh
+git config core.hooksPath .githooks   # pre-commit runs build/check.sh
+./build/check.sh                      # rustfmt, clippy, tests, shellcheck, prettier, eslint, vue-tsc
+./build/cargo.sh fmt && (cd ui-src && npm run format)   # fix formatting
+```
+
+`build/check.sh` takes a few seconds with warm caches. UI changes can be
+tried on an installed package by copying `target-ui/` into
+`/var/packages/tesseract4dsm/target/ui/` as the `tesseract4dsm` user.
 
 For a quick test without DSM:
 

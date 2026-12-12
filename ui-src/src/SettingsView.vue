@@ -147,5 +147,4 @@ const languageNames: Record<string, string> = {
 .fields input[type='number'] {
   width: 70px;
 }
-
 </style>

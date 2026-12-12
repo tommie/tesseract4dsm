@@ -12,7 +12,9 @@ const error = ref<string | null>(null)
 const retriedTo = ref<string | null>(null)
 
 const canRetry = () =>
-  (props.job.status === 'failed' || props.job.status === 'interrupted') && !props.job.details.retried && !retriedTo.value
+  (props.job.status === 'failed' || props.job.status === 'interrupted') &&
+  !props.job.details.retried &&
+  !retriedTo.value
 
 function baseName(p: string) {
   return p.slice(p.lastIndexOf('/') + 1)

@@ -55,7 +55,7 @@ function removeFolder(f: Folder) {
         <button type="button" @click="removeFolder(f)">Remove</button>
       </div>
     </div>
-    <p class="muted" v-if="config.folders.length">
+    <p v-if="config.folders.length" class="muted">
       Files that cannot be processed are moved to a "failed" folder inside the input folder.
     </p>
     <button type="button" @click="addFolder">Add folder</button>
