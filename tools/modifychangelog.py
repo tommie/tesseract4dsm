@@ -6,6 +6,7 @@ Modifies a Keep-A-Changelog file.
 import argparse
 import contextlib
 import datetime
+import io
 import os
 import re
 import sys
@@ -42,6 +43,21 @@ def stdout_or_inplace(path, inplace):
             os.unlink(path + '.new')
             raise
 
+def drop_empty_sections(text):
+    """
+    Drops empty "### ..." headings from the newest released version's
+    section. A release without changed entries would otherwise carry the
+    "### Changed" placeholder that Unreleased keeps, into the changelog and
+    the release notes.
+    """
+    m = re.search(r'^## \[v[^\n]*\n', text, re.M)
+    if not m: return text
+    end = re.search(r'^## \[', text[m.end():], re.M)
+    end = m.end() + end.start() if end else len(text)
+    # A heading followed only by blank lines up to the next heading or the end.
+    section = re.sub(r'^### [^\n]*\n(?:[ \t]*\n)*(?=### |\Z)', '', text[m.end():end], flags=re.M)
+    return text[:m.end()] + section + text[end:]
+
 def main():
     argp = argparse.ArgumentParser(description=__doc__)
     argp.add_argument('--changed', default=[], action='append', help='append a line to the unreleased Changed section')
@@ -58,7 +74,9 @@ def main():
         make_release = '.'.join(str(i) for i in add_versions(get_latest_version(args.file), make_release[1:].split('.')))
         args.file.seek(0)
 
-    with stdout_or_inplace(args.file.name, args.inplace) as outf:
+    with stdout_or_inplace(args.file.name, args.inplace) as realout:
+        # Written in full at the end, after dropping empty sections.
+        outf = io.StringIO()
         in_unreleased = False
         old_version = None
         for line in args.file:
@@ -126,6 +144,11 @@ def main():
 
         for line in args.file:
             print(line.rstrip(os.linesep), file=outf)
+
+        text = outf.getvalue()
+        if make_release:
+            text = drop_empty_sections(text)
+        realout.write(text)
 
 if __name__ == '__main__':
     main()

@@ -13,8 +13,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Statistics to share, if you want: Settings › About › Share statistics shows the hardware, the settings and counts since the last share, and opens a GitHub issue with them filled in, for you to post. Nothing is sent from the DiskStation. Status offers it once a year.
 
-### Changed
-
 ## [v0.3.0] - 2026-12-13
 
 ### Added
