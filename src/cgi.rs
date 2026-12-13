@@ -12,7 +12,7 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result, anyhow};
 use serde_json::{Value, json};
 
-use crate::config::{Config, FAILED_DIR};
+use crate::config::Config;
 use crate::daemon::RESCAN_TRIGGER;
 use crate::db::{Db, Status};
 
@@ -192,10 +192,12 @@ fn retry(paths: &Paths, id: i64) -> Result<Value, HttpError> {
     }
     let input = PathBuf::from(&job.input);
     let input_dir = input.parent().ok_or_else(|| anyhow!("{} has no folder", job.input))?;
-    // A failed file was moved to failed/; otherwise it is still in place
-    // (interrupted, or blocked because it couldn't be moved).
+    // A failed file was moved to the input's failed folder; otherwise it is
+    // still in place (interrupted, or blocked because it couldn't be moved).
+    // Any folder directly inside the input counts, so files moved there
+    // under an earlier name of the failed folder can still be retried.
     let moved = job.details.original_moved_to.as_ref().map(PathBuf::from);
-    let path = match moved.filter(|p| p.starts_with(input_dir.join(FAILED_DIR))) {
+    let path = match moved.filter(|p| p.parent().and_then(Path::parent) == Some(input_dir)) {
         Some(p) if is_regular(&p) => crate::fsutil::move_unique(&p, input_dir)?,
         Some(p) => return Err(HttpError(400, format!("{} no longer exists", p.display()))),
         None if is_regular(&input) => input,

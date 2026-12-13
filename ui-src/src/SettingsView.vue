@@ -178,6 +178,12 @@ const available = computed(() =>
       <DurationInput id="settle" v-model="config.settle_seconds" label="Wait until unchanged for" />
       <label for="rescan">Rescan folders every</label>
       <DurationInput id="rescan" v-model="config.rescan_seconds" label="Rescan folders every" />
+      <label for="failed">Folder for failed files</label>
+      <input id="failed" v-model.trim="config.failed_folder" type="text" class="failed-folder" />
+      <span></span>
+      <p class="hint">
+        A folder by this name inside each input folder. Renaming it leaves files in the old folder where they are.
+      </p>
     </div>
 
     <!-- The licenses are served next to this page; Apache-2.0 asks that
@@ -251,6 +257,16 @@ const available = computed(() =>
   color: var(--muted);
   font-size: 12px;
   line-height: 16px;
+}
+
+.fields .failed-folder {
+  width: 200px;
+}
+
+.fields .hint {
+  margin: -4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .fields input[type='number'] {

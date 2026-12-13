@@ -112,7 +112,9 @@ aren't supported yet.
   used. Only the labels of languages Tesseract recognized in the document
   apply. Without a labeled date, `$DOC_` placeholders use the arrival date:
   unlabeled dates are too often irrelevant to guess from. The original is moved to a
-  backup folder or deleted. Failures go to `<input>/failed/`.
+  backup folder or deleted. Failures go to `<input>/failed/`; the name of
+  that folder is a setting (Settings › Processing), the same for all input
+  folders.
 
 ## OCR models
 

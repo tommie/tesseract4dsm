@@ -45,10 +45,6 @@ impl Default for Folder {
     }
 }
 
-/// Name of the subfolder of an input folder that receives files we failed
-/// to process, so they aren't retried forever (synOCR's ERRORFILES).
-pub const FAILED_DIR: &str = "failed";
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
@@ -71,6 +67,10 @@ pub struct Config {
     pub debug_logging: bool,
     /// Labels for finding the document date, per language code.
     pub date_labels: std::collections::BTreeMap<String, crate::dates::Labels>,
+    /// Name of the subfolder of each input folder that receives files we
+    /// failed to process, so they aren't retried forever (synOCR's
+    /// ERRORFILES). One name for all folders, so failures are easy to find.
+    pub failed_folder: String,
     pub folders: Vec<Folder>,
 }
 
@@ -85,6 +85,7 @@ impl Default for Config {
             rescan_seconds: 300,
             debug_logging: false,
             date_labels: crate::dates::default_labels(),
+            failed_folder: "failed".into(),
             folders: Vec::new(),
         }
     }
@@ -105,6 +106,8 @@ impl Config {
                 // Language codes become download URLs and file names; check
                 // them even though the UI validates before saving.
                 c.check_language_codes().with_context(|| format!("in {}", path.display()))?;
+                // Joined onto input folders; must not lead elsewhere.
+                c.check_failed_folder().with_context(|| format!("in {}", path.display()))?;
                 Ok(c)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
@@ -136,8 +139,27 @@ impl Config {
         Ok(())
     }
 
+    /// The failed folder must be a plain folder name, since it is joined
+    /// onto each input folder.
+    fn check_failed_folder(&self) -> Result<()> {
+        let name = &self.failed_folder;
+        if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\0']) {
+            bail!("the folder for failed files must be a folder name, without \"/\", inside each input folder");
+        }
+        if name.len() > 255 {
+            bail!("the folder for failed files can be at most 255 bytes long");
+        }
+        Ok(())
+    }
+
+    /// The failed folder of an input folder.
+    pub fn failed_dir(&self, input: &Path) -> PathBuf {
+        input.join(&self.failed_folder)
+    }
+
     pub fn validate(&self, tessdata: &Path) -> Result<()> {
         self.check_language_codes()?;
+        self.check_failed_folder()?;
         for lang in self.languages.split('+') {
             if !tessdata.join(format!("{lang}.traineddata")).is_file() {
                 bail!("language {lang:?} is not installed");
@@ -206,6 +228,7 @@ mod tests {
         let c: Config =
             serde_json::from_str(r#"{"languages":"swe","folders":[{"input":"/a","output":"/b"}]}"#).unwrap();
         assert_eq!(c.threads, 2);
+        assert_eq!(c.failed_folder, "failed");
         assert_eq!(c.folders[0].original, Original::Backup);
         assert!(c.folders[0].enabled);
     }
@@ -239,6 +262,12 @@ mod tests {
         let template = Folder { output: "/out/$YYYY-$MM".into(), ..folder.clone() };
         Config { folders: vec![template], ..ok.clone() }.validate(&tessdata).unwrap();
         let relative = Folder { output: "out".into(), ..folder };
-        assert!(err(Config { folders: vec![relative], ..ok }).contains("absolute"));
+        assert!(err(Config { folders: vec![relative], ..ok.clone() }).contains("absolute"));
+        for bad in ["", ".", "..", "a/b", "../x", "a\0b"] {
+            assert!(err(Config { failed_folder: bad.into(), ..ok.clone() }).contains("folder name"), "{bad:?}");
+        }
+        let custom = Config { failed_folder: "Misslyckade".into(), ..ok };
+        custom.validate(&tessdata).unwrap();
+        assert_eq!(custom.failed_dir(Path::new("/in")), Path::new("/in/Misslyckade"));
     }
 }

@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- The name of the folder for failed files, inside each input folder, is a setting (Settings › Processing); it was always "failed".
+
 ### Changed
 
 ## [v0.2.1] - 2026-12-12

@@ -18,7 +18,7 @@ use anyhow::{Context, Result, bail};
 use inotify::{Inotify, WatchMask};
 use serde::Serialize;
 
-use crate::config::{Config, FAILED_DIR, Folder, Original};
+use crate::config::{Config, Folder, Original};
 use crate::db::{Db, Details, Status};
 use crate::models::{self, Event, ModelSet, Progress};
 use crate::ocr::{self, EngineConfig, Pool};
@@ -155,6 +155,7 @@ impl Daemon {
     pub fn new(paths: Paths) -> Result<Daemon> {
         fs::create_dir_all(&paths.workdir).with_context(|| format!("creating {}", paths.workdir.display()))?;
         let db = Db::open(&paths.db)?;
+        let config = Config::load(&paths.config)?;
         for mut job in db.interrupt_running()? {
             if job.details.stopped == Some(true) {
                 log::info!("job {} for {} was stopped; it will be processed again", job.id, job.input);
@@ -173,7 +174,7 @@ impl Daemon {
             {
                 continue;
             }
-            let failed_dir = input.parent().unwrap_or(Path::new("/")).join(FAILED_DIR);
+            let failed_dir = config.failed_dir(input.parent().unwrap_or(Path::new("/")));
             let error = format!("processing was interrupted {MAX_CRASHES} times, most likely by a crash");
             match fsutil::move_unique(input, &failed_dir) {
                 Ok(to) => job.details.original_moved_to = Some(to.display().to_string()),
@@ -205,7 +206,6 @@ impl Daemon {
             }
         }
 
-        let config = Config::load(&paths.config)?;
         let mut d = Daemon {
             paths,
             config: Config::default(),
@@ -663,7 +663,7 @@ impl Daemon {
                     // this version. Leave it to be picked up again.
                     log::info!("{} changed during processing; it will be processed again", input.display());
                 } else {
-                    let failed_dir = folder.input.join(FAILED_DIR);
+                    let failed_dir = self.config.failed_dir(&folder.input);
                     match fsutil::move_unique(input, &failed_dir) {
                         Ok(to) => details.original_moved_to = Some(to.display().to_string()),
                         Err(me) => {

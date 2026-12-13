@@ -26,6 +26,7 @@ export interface Config {
   rescan_seconds: number
   debug_logging: boolean
   date_labels: Record<string, DateLabels>
+  failed_folder: string
   folders: Folder[]
 }
 

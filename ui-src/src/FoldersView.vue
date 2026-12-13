@@ -141,9 +141,10 @@ function remove() {
     </div>
 
     <p class="muted note">
-      Files that cannot be processed are moved to a "failed" folder inside the input folder. The package runs as the
-      user <span class="mono">tesseract4dsm</span>, which needs read/write permission on these shared folders (Control
-      Panel › Shared Folder › Edit › Permissions › System internal user).
+      Files that cannot be processed are moved to the "{{ config.failed_folder }}" folder inside the input folder
+      (Settings › Processing). The package runs as the user <span class="mono">tesseract4dsm</span>, which needs
+      read/write permission on these shared folders (Control Panel › Shared Folder › Edit › Permissions › System
+      internal user).
     </p>
     <SaveBar />
   </form>
