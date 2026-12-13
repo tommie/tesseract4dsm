@@ -1,0 +1,16 @@
+name: Feature request
+description: Something it could do, or do better.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What you'd like to do
+      description: The task or situation, rather than a solution, so alternatives can be considered.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Ideas
+      description: How it could work, if you have something in mind.

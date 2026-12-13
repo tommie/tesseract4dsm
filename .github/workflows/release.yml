@@ -2,7 +2,7 @@
 # version's, the crate gets the version (tools/set-version), and both are
 # committed, tagged and pushed. The package is then built and released, with
 # the version's section as the notes, and a build provenance attestation,
-# since DSM 7 can't verify package signatures (see "Releasing" in the README).
+# since DSM 7 can't verify package signatures (see "Releasing" in DEVELOPMENT.md).
 #
 # Without a version, the newest version in CHANGELOG.md is released again, at
 # its tag if it exists, e.g. after a failed build.

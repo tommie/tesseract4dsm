@@ -1,0 +1,45 @@
+name: Bug report
+description: Something doesn't work as described.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Logs contain file names, folder paths and the
+        documents' dates; remove anything private before pasting. Only attach
+        a PDF if it's fine for anyone to see.
+  - type: input
+    id: version
+    attributes:
+      label: Package version
+      description: Shown in Tesseract OCR under Settings › About.
+      placeholder: "0.3.0"
+    validations:
+      required: true
+  - type: input
+    id: dsm
+    attributes:
+      label: DiskStation model and DSM version
+      description: Shown in Control Panel › Info Center.
+      placeholder: "DS1513+, DSM 7.1.1-42962 Update 6"
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: job-log
+    attributes:
+      label: The file's log
+      description: For a problem with a file, its log from the Status tab (click its row, then Download log).
+      render: text
+  - type: textarea
+    id: package-log
+    attributes:
+      label: Package log
+      description: The relevant part of the Log tab.
+      render: text

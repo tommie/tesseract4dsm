@@ -1,13 +1,94 @@
 # tesseract4dsm
 
-A Synology DSM 7 package that adds an invisible OCR text layer to scanned PDFs
-dropped into watched folders, so DSM's Universal Search can index them. It
-does what [ocrmypdf](https://github.com/ocrmypdf/OCRmyPDF) does in its default
-mode, as a single static binary without Docker or Python.
+Makes scanned PDFs on a Synology DiskStation searchable. Drop scans into a
+folder, and they come out as the same PDFs with an invisible text layer, so
+Universal Search finds them by their text, and PDF viewers can search and
+copy it. The text is read by [Tesseract](https://github.com/tesseract-ocr/tesseract).
 
 ![The Status tab, processing a scan](docs/status.png)
 
-## How it works
+## Status
+
+Beta. The author uses it for their own scans, on a DS1513+ with DSM 7.1,
+which is also the only model it has been tested on. Settings and behaviour
+may still change between versions; see the [changelog](CHANGELOG.md).
+
+If you run it on another model or DSM version, please tell how it went in a
+[discussion](https://github.com/tommie/tesseract4dsm/discussions/new?category=show-and-tell),
+even if it just works: that's the only way to learn which models it works on. Contributions
+are welcome too; [DEVELOPMENT.md](DEVELOPMENT.md) explains how to build and
+test it, and ARM64 support is a good place to start.
+
+## Installing
+
+Needs DSM 7.0 or later on an Intel or AMD (x86-64) DiskStation.
+
+1. Download the `.spk` file from the
+   [latest release](https://github.com/tommie/tesseract4dsm/releases/latest).
+2. In Package Center, choose Manual Install and the file. DSM warns that the
+   package comes from a third-party developer, as it does for every package
+   Synology doesn't distribute.
+3. Give the user `tesseract4dsm` read/write permission on the shared folders
+   it should use: Control Panel › Shared Folder › Edit › Permissions, and
+   choose System internal user.
+4. Open Tesseract OCR from the main menu. The first time, a short setup asks
+   for the languages of your documents and, optionally, a folder to watch.
+
+To check a download, compare it with the release's `SHA256SUMS`, or verify
+that this repository built it with
+`gh attestation verify <file>.spk -R tommie/tesseract4dsm`.
+
+## Using it
+
+### Folders
+
+![The Folders tab](docs/folders.png)
+
+Each folder has an **input** folder that is watched for scans, and an
+**output** folder where the searchable PDFs go. Once a scan has been
+processed, its **original** is deleted or moved to a folder of your choice.
+Nothing is lost by deleting it: the output contains the original file
+unchanged.
+
+The output folder and the file name can contain placeholders, e.g. an
+output folder `/volume1/documents/$DOC_YYYY` and a file name
+`$DOC_YYYY-$DOC_MM-$DOC_DD $NAME`:
+
+| Placeholder | Is replaced by |
+|---|---|
+| `$DOC_YYYY`, `$DOC_YY`, `$DOC_MM`, `$DOC_DD` | The document's date (see Settings), or else the arrival date |
+| `$YYYY`, `$YY`, `$MM`, `$DD` | The date the scan arrived |
+| `$TIME` | The time the scan arrived |
+| `$NAME` | The scan's own file name |
+
+The arrival time is when the file was last modified, unless you choose the
+PDF's creation date or a date and time in the file name (such as
+`Scan_20250319_123045`).
+
+### Settings
+
+![The Settings tab](docs/settings.png)
+
+- **Languages:** the languages your documents are in. Each extra language
+  makes OCR slower. Tesseract tries the first one first, so drag the most
+  common one there.
+- **Document dates:** the document's date is the date after one of these
+  labels, such as "Invoice date". Dates after the other labels, such as
+  "Due date", are never used. You can add labels for each language.
+- **OCR models:** Fast is included. Standard and Best are downloaded from
+  the [tesseract-ocr](https://github.com/tesseract-ocr) repositories when
+  chosen, and deleted if unused for 400 days. Until a download is done,
+  Fast is used.
+- **Processing:** whether to turn sideways pages upright, how many pages to
+  process at once, how long a file must be unchanged before it's processed,
+  and the name of the folder for files that couldn't be processed.
+
+### Status and Log
+
+**Status** shows the file being processed, the files waiting, and the files
+processed so far, each with its log. **Log** shows the package's own log.
+
+## What happens to a scan
 
 ```mermaid
 %%{init: {"themeCSS": ".edgeLabel p { padding: 2px 8px; } .labelBkg, .edgeLabel, .edgeLabel p { border-radius: 6px; }"}}%%
@@ -40,194 +121,28 @@ flowchart TD
     class page,image,ocr,asis,more page
 ```
 
-## Installing
+- Only pages that are a scanned image get a text layer. Pages that already
+  have text are left as they are.
+- The scanned images are never changed: the text layer is added after the
+  original file, which stays intact inside the output.
+- An output put back into an input folder is OCR'd again from its original
+  if the settings have changed since, and otherwise left as it is.
 
-Needs DSM 7.0 or later on an Intel or AMD (x86-64) DiskStation; ARM models
-aren't supported yet.
+## When something goes wrong
 
-1. Download `tesseract4dsm_x86_64-v1_<version>-<build>.spk` from the
-   [releases](https://github.com/tommie/tesseract4dsm/releases).
-2. In Package Center, choose Manual Install and the file. DSM warns that the
-   package is from a third-party developer: DSM 7 trusts only packages
-   Synology distributes, and has no way to verify other publishers'
-   signatures. To check the file yourself, compare it with the release's
-   `SHA256SUMS`, or verify that this repository's release workflow built it:
-   `gh attestation verify <file>.spk -R tommie/tesseract4dsm`.
-3. Give the user `tesseract4dsm` read/write permission on the shared folders
-   it should use (Control Panel › Shared Folder › Edit › Permissions ›
-   System internal user).
-4. Open Tesseract OCR from the main menu, create a folder under Folders, and
-   drop a scanned PDF into its input folder.
+A file that can't be processed is moved to the folder for failed files
+inside its input folder, `failed` unless you've renamed it. Its row on the
+Status tab says why, and has its log. **Retry** moves it back into the input
+folder to be processed again; moving it back yourself does the same.
 
-## Using it
-
-![The Folders tab](docs/folders.png)
-
-- **Folders** pairs input folders with output folders. Scans arriving in an
-  input folder are OCR'd and written to its output folder, optionally under
-  a name and in subfolders made from the scan's or the document's date; the
-  original is moved to a backup folder or deleted.
-- **Settings** chooses the languages your documents use (each extra language
-  makes OCR slower), the labels that precede a document's date, the model
-  set, and how many pages are processed at once.
-- **Status** shows the file being processed, the files waiting, and the
-  history, with each run's log. Retry on a failed file is a shortcut for
-  moving it from `failed/` back into its input folder.
-- **Log** shows the package's log.
-
-![The Settings tab](docs/settings.png)
-
-## Behaviour
-
-- Each configured input folder is watched with inotify, plus a periodic
-  rescan (DSM allows only 8,192 inotify watches per user, and events can be
-  missed). A PDF is processed once its size and mtime have been stable for
-  `settle_seconds`.
-- Pages that are exactly one image (what scanners produce) are OCR'd with
-  Tesseract. All other pages (existing text, vector content, unsupported
-  image codecs such as JPEG 2000) are kept unchanged.
-- The output is the original file byte for byte, followed by an incremental
-  update that adds the text layer and, if Tesseract is confident, fixes
-  `/Rotate`. Page images are never re-encoded or deskewed.
-- Outputs record the OCR settings (program, Tesseract version, model set,
-  languages, orientation) and the original's length in the document info
-  (`/Tesseract4dsm`). Putting an output back into an input folder keeps it
-  if the settings are unchanged, and otherwise OCRs the original again
-  (the original bytes are a prefix of the output). If the file was edited
-  after OCR, it is left alone.
-- The OCR'd file goes to the output folder (which may contain `$YYYY`, `$YY`,
-  `$MM`, `$DD` and `$TIME` from the file's arrival, and `$DOC_YYYY`,
-  `$DOC_YY`, `$DOC_MM`, `$DOC_DD` from the document's date). A folder can
-  also set an output file name template, e.g.
-  `$DOC_YYYY-$DOC_MM-$DOC_DD $NAME` (`$NAME` is the original name).
-- The arrival time comes, per folder, from the file's modification time
-  (default), the PDF's creation date, or a date and time in the file name
-  (`Scan_20250319_123045`, `2025-03-19 12.30`; year first only), the latter
-  two falling back to the modification time. Scanners differ: the Brother
-  MFC-J6920DW writes no PDF metadata, so only the modification time holds
-  its scan time.
-- The document date is the first date right after one of the configured
-  labels (Settings › Document dates, per language, e.g. "Fakturadatum",
-  "Invoice date"); dates after labels of other dates ("Due date") are never
-  used. Only the labels of languages Tesseract recognized in the document
-  apply. Without a labeled date, `$DOC_` placeholders use the arrival date:
-  unlabeled dates are too often irrelevant to guess from. The original is moved to a
-  backup folder or deleted. Failures go to `<input>/failed/`; the name of
-  that folder is a setting (Settings › Processing), the same for all input
-  folders.
-
-## OCR models
-
-Settings › OCR models chooses between Tesseract's `tessdata_fast` (bundled),
-`tessdata` ("Standard") and `tessdata_best`. The latter two are downloaded
-on demand for the selected languages from the tesseract-ocr GitHub
-repositories into `/var/packages/tesseract4dsm/var/models/`, using DSM's
-curl; OCR uses the fast models until the download completes. Downloaded
-model files not used for 400 days are deleted (their mtime records the
-last use, refreshed daily while in use).
-
-## Failures and debugging
-
-- A file fails as a whole if any page fails, so no partly OCR'd output is
-  written. It is moved to `<input>/failed/`; if that's impossible, it's
-  recorded and skipped until it changes. Files that change while being
-  processed are simply processed again.
-- If the daemon dies, systemd restarts it and the job is marked interrupted.
-  A file version interrupted twice is assumed to crash the daemon and goes
-  to `failed/`.
-- Each job's log (always at debug level: per-page image type, resolution,
-  timings, confidence, orientation) is kept with the job and can be viewed
-  or downloaded from its row. Logs are kept for the newest 200 jobs, at most
-  30 days.
-- The package log (`/var/packages/tesseract4dsm/var/daemon.log`) is shown on
-  the Log tab. The daemon rotates it at 5 MB, keeping one old file.
-  "Detailed logging" in Settings adds the debug detail to it.
-- Failed and interrupted jobs have a Retry button, once per job. For a failed
-  file it is a shortcut for moving the file from `failed/` back into the
-  input folder; an interrupted file is still there and is processed again.
-
-## Design notes
-
-- **CPU baseline.** The DS1513+ (Atom D2701) is x86-64-v1: no SSE4 or AVX.
-  Everything is built for plain x86-64; Tesseract picks SIMD paths at runtime.
-  (synOCR's ocrmypdf container dies with SIGILL there, most likely because
-  NumPy ≥ 2.4 requires x86-64-v2.)
-- **Runs as the package user** through a systemd user unit
-  (`systemd-user-unit` resource, DSM ≥ 7.0-40761), which restarts it on
-  crashes. `SERVICE=script ./build/spk.sh` builds a variant managed by
-  `start-stop-status` alone.
-- **UI.** A DSM app window (`build/spk/ui/app.js`) shows the Vue app from
-  `ui-src/` in an iframe. Its API is the same binary run as a CGI; it only
-  serves DSM administrators, checked through DSM's `authenticate.cgi`.
-- **Static musl binary.** Built in Alpine (`build/Dockerfile`), so it does not
-  depend on DSM's glibc (2.26 on DSM 7.1).
-- **Images are decoded in Rust** (zune-jpeg, hayro-ccitt, hayro-jbig2), so
-  Leptonica needs only zlib and libpng.
-
-## Building
-
-Needs Docker, Node.js and curl.
-
-```sh
-./build/spk.sh             # -> dist/tesseract4dsm_x86_64-v1_<version>-<build>.spk
-```
-
-The name carries the x86-64 ISA level: v1 is the baseline every x86-64 CPU
-runs. The build number is the number of commits, so each build of
-main is newer to DSM than the previous ones; `BUILD=n` overrides it. The package also contains the third-party notices
-(`build/notices.sh`, shown under Settings › About).
-
-The offered languages are those in `build/models.lock`, which pins each
-model repository's commit and every model file's SHA-256; the build and the
-daemon refuse files that don't match. `tools/pin-models [languages ...]`
-moves the pins to the newest commits, or changes the languages.
-
-## Releasing
-
-Releases are made by the Release workflow (Actions › Release › Run
-workflow), from main, after testing the CI-built package (the `spk`
-artifact of a CI run) on a DiskStation:
-
-- The version is `X.Y.Z`, or `+0.1.0` etc. relative to the latest release.
-  The Unreleased section of `CHANGELOG.md` becomes the version's, and the
-  crate's version is set (`tools/set-version`); both are committed, tagged
-  and pushed.
-- The package, `SHA256SUMS` and a build provenance attestation are attached
-  to a GitHub release, with the version's section as the notes.
-- Without a version, the newest version in `CHANGELOG.md` is built and
-  released again, e.g. after a failed build.
-
-Note changes under Unreleased in `CHANGELOG.md` as they are made
-([Keep a Changelog](https://keepachangelog.com/en/1.0.0/)).
-
-## Development
-
-```sh
-git config core.hooksPath .githooks   # pre-commit runs build/check.sh
-./build/check.sh                      # rustfmt, clippy, tests, shellcheck, prettier, eslint, vue-tsc
-./build/cargo.sh fmt && (cd ui-src && npm run format)   # fix formatting
-```
-
-`build/check.sh` takes a few seconds with warm caches. UI changes can be
-tried on an installed package by copying `target-ui/` into
-`/var/packages/tesseract4dsm/target/ui/` as the `tesseract4dsm` user.
-
-For a quick test without DSM:
-
-```sh
-./build/cargo.sh build --release
-target-musl/release/tesseract4dsm ocr --tessdata DIR --lang swe+eng in.pdf out.pdf
-```
-
-## TODO
-
-- Files arriving while a long file is processed are only noticed after it.
-- Packages for ARM64 DiskStations (aarch64 musl builds), and possibly an
-  x86-64-v3 (AVX2) package if measurements show a gain worth a second
-  package; Tesseract already picks AVX2/FMA code at runtime.
+To [report a problem](https://github.com/tommie/tesseract4dsm/issues/new/choose),
+include the file's log (click its row on the Status tab, then Download log)
+and the Log tab's content; they usually tell what happened. Settings › Processing › Detailed logging
+adds more detail to the Log tab.
 
 ## License
 
-Apache License 2.0, see [LICENSE](LICENSE). The package includes
-third-party software under their own licenses, listed in the package's
-`licenses.txt` (Settings › About).
+Apache License 2.0, see [LICENSE](LICENSE). The package includes other
+software under its own licenses, listed under Settings › About.
+
+Building, releasing and how it works inside: see [DEVELOPMENT.md](DEVELOPMENT.md).
