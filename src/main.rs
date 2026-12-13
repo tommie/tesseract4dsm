@@ -11,6 +11,7 @@ mod models;
 mod ocr;
 mod pdf;
 mod stamp;
+mod stats;
 mod template;
 mod tess;
 

@@ -127,6 +127,11 @@ export const getPackageLog = (full: boolean) =>
   call<{ log: string; truncated: boolean }>('GET', full ? 'log&full=1' : 'log')
 /** Creates one folder inside an existing one (the setup wizard's input folder). */
 export const makeFolder = (path: string) => call<{ path: string }>('POST', 'mkdir', { path })
+export const getStats = () => call<{ report: string; offer: boolean }>('GET', 'stats')
+/** The report was taken to GitHub: start the counters over. */
+export const statsShared = () => call<object>('POST', 'stats-shared')
+/** Declined for now: Status offers again in a year. */
+export const statsLater = () => call<object>('POST', 'stats-later')
 export const retryJob = (id: number) => call<{ path: string }>('POST', `retry&id=${id}`)
 
 // Saves text as a file. Works from DSM's iframe, unlike a plain link to the

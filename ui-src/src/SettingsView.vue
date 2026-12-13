@@ -8,8 +8,11 @@ import { useConfig } from './useConfig'
 import { languageNames } from './languages'
 import LabelList from './LabelList.vue'
 import LanguagePicker from './LanguagePicker.vue'
+import ShareStats from './ShareStats.vue'
 
 const { config, installed, error, save } = useConfig()
+
+const showStats = ref(false)
 
 // Hints from comparing the sets on DS1513+ scans (Swedish, German and
 // English invoices and receipts): none was clearly more accurate overall.
@@ -151,6 +154,8 @@ function labelsFor(lang: string) {
       <a href="https://github.com/tommie/tesseract4dsm" target="_blank" rel="noopener">Source code</a> ·
       <a href="https://github.com/tommie/tesseract4dsm/issues" target="_blank" rel="noopener">Report a problem</a>
     </p>
+    <p v-if="!showStats"><button type="button" @click="showStats = true">Share statistics</button></p>
+    <ShareStats v-else />
 
     <SaveBar />
   </form>

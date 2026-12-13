@@ -1,0 +1,23 @@
+# Closes statistics reports as soon as they're opened (they're filed from the
+# app through the Statistics issue form), so they don't crowd the open
+# issues; they stay findable under the statistics label.
+name: Statistics
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+
+jobs:
+  close:
+    if: contains(github.event.issue.labels.*.name, 'statistics')
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NUMBER: ${{ github.event.issue.number }}
+    steps:
+      - run: gh issue close "$NUMBER" -R "$GITHUB_REPOSITORY" --reason completed --comment "Thanks for sharing your statistics!"

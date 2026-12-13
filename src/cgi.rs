@@ -109,6 +109,18 @@ fn handle(paths: &Paths, body: &[u8]) -> Result<Value, HttpError> {
             "cpus": std::thread::available_parallelism().map_or(1, |n| n.get()),
         })),
         ("POST", "mkdir") => mkdir(body),
+        ("GET", "stats") => {
+            let counters = Db::open(&paths.db)?.stats()?;
+            let now = std::time::SystemTime::now();
+            Ok(json!({
+                "report": crate::stats::report(&crate::stats::dsm(), &Config::load(&paths.config)?, &counters, now),
+                "offer": crate::stats::offer_due(&counters, now),
+            }))
+        }
+        // The user opened GitHub to post the report: start the counters
+        // over, so the next report doesn't overlap.
+        ("POST", "stats-shared") => Db::open(&paths.db)?.reset_stats().map(|()| json!({})).map_err(Into::into),
+        ("POST", "stats-later") => Db::open(&paths.db)?.postpone_stats().map(|()| json!({})).map_err(Into::into),
         ("POST", "config") => {
             let config: Config =
                 serde_json::from_slice(body).map_err(|e| HttpError(400, format!("invalid config: {e}")))?;

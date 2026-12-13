@@ -1,0 +1,23 @@
+name: Statistics
+description: How tesseract4dsm runs on your DiskStation. Use Share statistics in the app (Settings › About), which fills this in.
+title: "Statistics"
+labels: [statistics]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for sharing! The app filled this in; check it and submit.
+        The issue is closed automatically once posted, and stays findable
+        under the `statistics` label.
+  - type: textarea
+    id: report
+    attributes:
+      label: Report
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else
+      description: Optional, e.g. what kind of documents you scan, or how well it works for you.

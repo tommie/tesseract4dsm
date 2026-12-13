@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { usePolling } from './usePolling'
-import { clearHistory, getOlderJobs, getStatus, type Job, type Status } from './api'
+import { clearHistory, getOlderJobs, getStats, getStatus, type Job, type Status } from './api'
+import ShareStats from './ShareStats.vue'
 import JobDetail from './JobDetail.vue'
 import StatusIcon from './StatusIcon.vue'
 
@@ -78,6 +79,16 @@ async function refresh() {
 // and a job's progress changes every ~10-40 s (one page).
 usePolling(refresh, 3000)
 
+// Once a year, until shared or declined, Status offers to share statistics.
+const offerStats = ref(false)
+onMounted(async () => {
+  try {
+    offerStats.value = (await getStats()).offer
+  } catch {
+    // Not worth an error on Status; Settings › About shows it.
+  }
+})
+
 // Why nothing will be processed, when that's by choice rather than a fault.
 const idleReason = computed(() => {
   const st = status.value
@@ -148,6 +159,9 @@ const statusLabel: Record<Job['status'], string> = {
         <path d="M12 16v-5M12 8h.01" />
       </svg>
       <span>{{ idleReason }}</span>
+    </div>
+    <div v-if="offerStats" class="notice">
+      <ShareStats offer @done="offerStats = false" />
     </div>
 
     <template v-if="current">

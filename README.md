@@ -15,7 +15,9 @@ may still change between versions; see the [changelog](CHANGELOG.md).
 
 If you run it on another model or DSM version, please tell how it went in a
 [discussion](https://github.com/tommie/tesseract4dsm/discussions/new?category=show-and-tell),
-even if it just works: that's the only way to learn which models it works on. Contributions
+even if it just works: that's the only way to learn which models it works on.
+Settings › About › Share statistics fills in a report of the hardware,
+settings and speed for you to post. Contributions
 are welcome too; [DEVELOPMENT.md](DEVELOPMENT.md) explains how to build and
 test it, and ARM64 support is a good place to start.
 

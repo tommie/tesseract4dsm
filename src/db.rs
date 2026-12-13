@@ -1,6 +1,7 @@
 //! Job history and live progress, shared between the daemon (writer) and
 //! the CGI (reader) through SQLite in WAL mode.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -111,8 +112,16 @@ impl Db {
                 size INTEGER NOT NULL,
                 mtime_ns INTEGER NOT NULL,
                 reason TEXT NOT NULL
+            );
+            -- Counters for the statistics users may share (see stats.rs),
+            -- kept apart from the job history, which can be cleared. They
+            -- start over when shared, so reports don't overlap.
+            CREATE TABLE IF NOT EXISTS stats (
+                key TEXT PRIMARY KEY,
+                value INTEGER NOT NULL
             );",
         )?;
+        conn.execute("INSERT OR IGNORE INTO stats (key, value) VALUES ('since', ?1)", params![now()])?;
         // Added in 0.1.0-3. A column rather than a details field, so the
         // status poll doesn't carry up to 128 KB per job.
         let has_log: bool =
@@ -158,15 +167,64 @@ impl Db {
     }
 
     pub fn finish(&self, id: i64, status: Status, output: Option<&Path>, details: &Details) -> Result<()> {
-        self.conn.execute(
-            "UPDATE jobs SET status = ?2, output = ?3, finished_at = ?4, details = ?5 WHERE id = ?1",
+        let finished = now();
+        let started: i64 = self.conn.query_row(
+            "UPDATE jobs SET status = ?2, output = ?3, finished_at = ?4, details = ?5 WHERE id = ?1
+             RETURNING started_at",
             params![
                 id,
                 status.as_str(),
                 output.map(|p| p.to_string_lossy().into_owned()),
-                now(),
+                finished,
                 serde_json::to_string(details)?
             ],
+            |r| r.get(0),
+        )?;
+        match status {
+            Status::Done => {
+                self.count("files_done", 1)?;
+                let pages = details.pages_done.unwrap_or(0) as i64;
+                if pages > 0 {
+                    // Speed is measured on files that were OCR'd.
+                    self.count("pages_ocr", pages)?;
+                    self.count("ocr_seconds", (finished - started).max(0))?;
+                }
+            }
+            Status::Failed => self.count("files_failed", 1)?,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn count(&self, key: &str, n: i64) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO stats (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = value + ?2",
+            params![key, n],
+        )?;
+        Ok(())
+    }
+
+    /// The statistics counters, by name; "since" is when they started.
+    pub fn stats(&self) -> Result<BTreeMap<String, i64>> {
+        let mut st = self.conn.prepare("SELECT key, value FROM stats")?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Starts the counters over, after they were shared.
+    pub fn reset_stats(&self) -> Result<()> {
+        self.conn.execute("DELETE FROM stats", [])?;
+        self.conn.execute("INSERT INTO stats (key, value) VALUES ('since', ?1)", params![now()])?;
+        Ok(())
+    }
+
+    /// Records that the yearly offer to share was declined, keeping the
+    /// counters.
+    pub fn postpone_stats(&self) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO stats (key, value) VALUES ('postponed', ?1)
+             ON CONFLICT (key) DO UPDATE SET value = ?1",
+            params![now()],
         )?;
         Ok(())
     }
@@ -179,6 +237,11 @@ impl Db {
             "UPDATE jobs SET status = 'interrupted', finished_at = ?1 WHERE status = 'running'",
             params![now()],
         )?;
+        // Stopping the package on purpose isn't worth reporting.
+        let crashed = jobs.iter().filter(|j| j.details.stopped != Some(true)).count() as i64;
+        if crashed > 0 {
+            self.count("files_interrupted", crashed)?;
+        }
         Ok(jobs)
     }
 
@@ -288,6 +351,44 @@ impl Db {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stats_counters() {
+        let path = std::env::temp_dir().join(format!("t4d-db-stats-{}.sqlite", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let db = Db::open(&path).unwrap();
+        let since = db.stats().unwrap()["since"];
+        assert!(since > 0);
+
+        let ocrd = Details { pages_done: Some(3), ..Default::default() };
+        let id = db.start(Path::new("/in/a.pdf"), &Details::default()).unwrap();
+        db.finish(id, Status::Done, None, &ocrd).unwrap();
+        let id = db.start(Path::new("/in/b.pdf"), &Details::default()).unwrap();
+        db.finish(id, Status::Failed, None, &Details::default()).unwrap();
+        db.start(Path::new("/in/stopped.pdf"), &Details::default()).unwrap();
+        db.mark_running_stopped().unwrap();
+        db.interrupt_running().unwrap();
+        db.start(Path::new("/in/crashed.pdf"), &Details::default()).unwrap();
+        db.interrupt_running().unwrap();
+        // Clearing the history keeps the counters.
+        db.clear_finished().unwrap();
+
+        let st = db.stats().unwrap();
+        let get = |k: &str| st.get(k).copied().unwrap_or(0);
+        assert_eq!((get("files_done"), get("files_failed"), get("files_interrupted")), (1, 1, 1));
+        assert_eq!(get("pages_ocr"), 3);
+        assert!(get("ocr_seconds") >= 0);
+
+        db.postpone_stats().unwrap();
+        assert!(db.stats().unwrap().contains_key("postponed"));
+        db.reset_stats().unwrap();
+        let st = db.stats().unwrap();
+        assert_eq!(st.keys().collect::<Vec<_>>(), vec!["since"]);
+        drop(db);
+        // Reopening doesn't move the start.
+        assert_eq!(Db::open(&path).unwrap().stats().unwrap()["since"], st["since"]);
+        let _ = std::fs::remove_file(&path);
+    }
 
     #[test]
     fn lifecycle() {
