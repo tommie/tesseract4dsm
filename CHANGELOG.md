@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+## [v0.3.0] - 2026-12-13
+
 ### Added
 - The name of the folder for failed files, inside each input folder, is a setting (Settings › Processing); it was always "failed".
 - A setup wizard on first use: the languages (starting with English and DSM's own language), how many pages to process at once, and optionally a first folder, with input, output and originals folders proposed inside a base folder.
