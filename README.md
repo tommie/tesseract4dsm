@@ -7,6 +7,39 @@ mode, as a single static binary without Docker or Python.
 
 ![The Status tab, processing a scan](docs/status.png)
 
+## How it works
+
+```mermaid
+%%{init: {"themeCSS": ".edgeLabel p { padding: 2px 8px; } .labelBkg, .edgeLabel, .edgeLabel p { border-radius: 6px; }"}}%%
+flowchart TD
+    drop(["📄 A scan lands in an input folder"]) --> wait["⏳ Wait until it stops changing"]
+    wait --> ours{"OCR'd before?"}
+    ours -->|"no"| page
+    ours -->|"other settings"| cut["✂️ Cut back to the original"]
+    cut --> page
+    ours -->|"same settings"| keep["Keep it as it is"]
+    page["📃 Next page"] --> image{"A scanned image?"}
+    image -->|"yes"| ocr["🔍 Tesseract reads it<br/>and finds which way is up"]
+    image -->|"no"| asis["Leave it alone"]
+    %% Declared before ocr --> more, so the layout puts it on the outside.
+    ocr -.-> failed(["⚠️ On failure: to failed/"])
+    ocr --> more{"More pages?"}
+    asis --> more
+    more -->|"yes"| page
+    more -->|"no"| append["📎 Append the text layer<br/>after the original bytes"]
+    append --> date{"📅 A labelled date,<br/>like “Invoice date”?"}
+    keep --> date
+    date -->|"yes: the document date"| name["Folder and name<br/>from the templates"]
+    date -->|"no: the arrival date"| name
+    name --> out(["✅ Written to the output folder"])
+    out --> original{"The original?"}
+    original -->|"Move"| backup["🗄️ Backup folder"]
+    original -->|"Delete"| gone["🗑️ Deleted"]
+    out -.-> search(["🔎 Universal Search finds the text"])
+    classDef page fill:#e3f4e8,stroke:#4f9d69,color:#1f2d3d
+    class page,image,ocr,asis,more page
+```
+
 ## Installing
 
 Needs DSM 7.0 or later on an Intel or AMD (x86-64) DiskStation; ARM models
