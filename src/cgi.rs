@@ -104,7 +104,11 @@ fn handle(paths: &Paths, body: &[u8]) -> Result<Value, HttpError> {
         ("GET", "config") => Ok(json!({
             "config": Config::load(&paths.config)?,
             "languages": installed_languages(&paths.tessdata)?,
+            // Not saved yet: the UI offers the setup wizard.
+            "configured": paths.config.exists(),
+            "cpus": std::thread::available_parallelism().map_or(1, |n| n.get()),
         })),
+        ("POST", "mkdir") => mkdir(body),
         ("POST", "config") => {
             let config: Config =
                 serde_json::from_slice(body).map_err(|e| HttpError(400, format!("invalid config: {e}")))?;
@@ -208,6 +212,37 @@ fn retry(paths: &Paths, id: i64) -> Result<Value, HttpError> {
     db.update(id, &job.details)?;
     let trigger = paths.config.with_file_name(RESCAN_TRIGGER);
     std::fs::write(&trigger, b"").with_context(|| format!("writing {}", trigger.display()))?;
+    Ok(json!({ "path": path }))
+}
+
+/// Creates a folder for the setup wizard's proposed input folder, which must
+/// exist before the config can be saved. Only one level is created, in an
+/// existing folder, so a mistyped path doesn't create a tree of folders.
+fn mkdir(body: &[u8]) -> Result<Value, HttpError> {
+    #[derive(serde::Deserialize)]
+    struct Request {
+        path: PathBuf,
+    }
+    let Request { path } = serde_json::from_slice(body).map_err(|e| HttpError(400, format!("invalid request: {e}")))?;
+    let bad = |msg: &str| HttpError(400, format!("{}: {msg}", path.display()));
+    if !path.is_absolute() {
+        return Err(bad("must be an absolute path"));
+    }
+    let parent = path.parent().filter(|p| p.is_dir()).ok_or_else(|| bad("its parent folder doesn't exist"))?;
+    if !path.is_dir() {
+        std::fs::create_dir(&path).map_err(|e| {
+            HttpError(
+                400,
+                format!(
+                    "cannot create {}: {e}. Check that the tesseract4dsm user has read/write permission on {}.",
+                    path.display(),
+                    parent.display()
+                ),
+            )
+        })?;
+    }
+    // Refuses a path through a symbolic link, as for the daemon's folders.
+    crate::fsutil::ensure_dir(&path).map_err(|e| HttpError(400, format!("{e:#}")))?;
     Ok(json!({ "path": path }))
 }
 

@@ -8,8 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - The name of the folder for failed files, inside each input folder, is a setting (Settings › Processing); it was always "failed".
+- A setup wizard on first use: the languages (starting with English and DSM's own language), how many pages to process at once, and optionally a first folder, with input, output and originals folders proposed inside a base folder.
 
 ### Changed
+- A new install processes one page fewer at once than the CPU has threads, instead of 2.
+- In Settings › Document dates, the languages line up with their text boxes.
+- New folders delete the originals by default, since each output contains its original unchanged; they can still be moved to a folder instead.
+- The used languages can be reordered by dragging, or with Alt+arrow keys; Tesseract tries the first one first.
 
 ## [v0.2.1] - 2026-12-12
 

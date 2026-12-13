@@ -7,6 +7,7 @@ import SaveBar from './SaveBar.vue'
 import { useConfig } from './useConfig'
 import { languageNames } from './languages'
 import LabelList from './LabelList.vue'
+import LanguagePicker from './LanguagePicker.vue'
 
 const { config, installed, error, save } = useConfig()
 
@@ -38,17 +39,7 @@ async function refreshState() {
 }
 usePolling(refreshState, 3000)
 
-// Order matters to Tesseract only marginally, but keep the user's order.
-const languages = computed<string[]>({
-  get: () => (config.value?.languages ? config.value.languages.split('+') : []),
-  set: (v) => {
-    if (config.value) config.value.languages = v.join('+')
-  },
-})
-
-function toggleLanguage(lang: string, on: boolean) {
-  languages.value = on ? [...languages.value, lang] : languages.value.filter((l) => l !== lang)
-}
+const languages = computed(() => (config.value?.languages ? config.value.languages.split('+') : []))
 
 // Date labels are shown for the languages in use; others don't apply.
 const labelLanguages = computed(() =>
@@ -70,13 +61,6 @@ watch(
 function labelsFor(lang: string) {
   return config.value!.date_labels[lang]!
 }
-
-// Languages not in use, by name. Used ones keep the order they were added in.
-const available = computed(() =>
-  installed.value
-    .filter((l) => !languages.value.includes(l))
-    .sort((a, b) => (languageNames[a] ?? a).localeCompare(languageNames[b] ?? b)),
-)
 </script>
 
 <template>
@@ -84,36 +68,7 @@ const available = computed(() =>
   <form v-if="config" id="config-form" @submit.prevent="save">
     <h2>Languages</h2>
     <p class="muted">Each extra language makes OCR slower. Select only the ones your documents use.</p>
-    <div class="tags">
-      <span class="tags-label">Used</span>
-      <div class="tag-list">
-        <button
-          v-for="l in languages"
-          :key="l"
-          type="button"
-          class="tag used"
-          :aria-label="`Remove ${languageNames[l] ?? l}`"
-          @click="toggleLanguage(l, false)"
-        >
-          {{ languageNames[l] ?? l }} <span aria-hidden="true">×</span>
-        </button>
-        <span v-if="!languages.length" class="error">Choose at least one language.</span>
-      </div>
-      <span class="tags-label">Available</span>
-      <div class="tag-list">
-        <button
-          v-for="l in available"
-          :key="l"
-          type="button"
-          class="tag"
-          :aria-label="`Add ${languageNames[l] ?? l}`"
-          @click="toggleLanguage(l, true)"
-        >
-          {{ languageNames[l] ?? l }}
-        </button>
-        <span v-if="!available.length" class="muted">All installed languages are used.</span>
-      </div>
-    </div>
+    <LanguagePicker v-model="config.languages" :installed="installed" />
 
     <h2>Document dates</h2>
     <p class="muted">
@@ -207,30 +162,9 @@ const available = computed(() =>
   color: var(--accent);
 }
 
-.tags {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 10px 12px;
-  align-items: baseline;
-}
-
-.tags-label {
-  color: var(--muted);
-}
-
-.tag-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.tag {
-  border-radius: 100px;
-}
-
-.tag.used {
-  background: rgba(5, 127, 235, 0.12);
-  color: var(--accent);
+/* The language beside its row's text boxes, not at the top of the row. */
+.date-labels td {
+  vertical-align: middle;
 }
 
 .date-labels td:first-child {

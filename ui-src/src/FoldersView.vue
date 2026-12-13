@@ -32,7 +32,8 @@ function create() {
     enabled: true,
     input: '',
     output: '',
-    original: 'backup',
+    // Deleted by default: each output contains its original byte for byte.
+    original: 'delete',
     backup: '',
     name: null,
     arrival: 'mtime',

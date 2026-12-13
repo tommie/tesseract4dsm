@@ -1,28 +1,44 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
+import SetupWizard from './SetupWizard.vue'
+import { useConfig } from './useConfig'
+import { wizardOpen } from './wizard'
 import StatusView from './StatusView.vue'
 import FoldersView from './FoldersView.vue'
 import SettingsView from './SettingsView.vue'
 import LogView from './LogView.vue'
 
 const tab = ref<'status' | 'folders' | 'settings' | 'log'>('status')
+
+// A fresh install (no config saved yet) starts with the setup wizard.
+const { config, configured } = useConfig()
+const stopOffering = watch(config, (c) => {
+  if (!c) return
+  if (!configured.value) wizardOpen.value = true
+  stopOffering()
+})
 </script>
 
 <template>
-  <nav>
-    <button :class="{ active: tab === 'status' }" @click="tab = 'status'">Status</button>
-    <button :class="{ active: tab === 'folders' }" @click="tab = 'folders'">Folders</button>
-    <button :class="{ active: tab === 'settings' }" @click="tab = 'settings'">Settings</button>
-    <button :class="{ active: tab === 'log' }" @click="tab = 'log'">Log</button>
-  </nav>
-  <!-- Only the content scrolls; forms put their Reset/Apply bar in the
-       footer (see SaveBar), so it never covers content, as in DSM. -->
-  <main>
-    <StatusView v-if="tab === 'status'" />
-    <FoldersView v-else-if="tab === 'folders'" />
-    <SettingsView v-else-if="tab === 'settings'" />
-    <LogView v-else />
+  <main v-if="wizardOpen">
+    <SetupWizard />
   </main>
+  <template v-else>
+    <nav>
+      <button :class="{ active: tab === 'status' }" @click="tab = 'status'">Status</button>
+      <button :class="{ active: tab === 'folders' }" @click="tab = 'folders'">Folders</button>
+      <button :class="{ active: tab === 'settings' }" @click="tab = 'settings'">Settings</button>
+      <button :class="{ active: tab === 'log' }" @click="tab = 'log'">Log</button>
+    </nav>
+    <!-- Only the content scrolls; forms put their Reset/Apply bar in the
+       footer (see SaveBar), so it never covers content, as in DSM. -->
+    <main>
+      <StatusView v-if="tab === 'status'" />
+      <FoldersView v-else-if="tab === 'folders'" />
+      <SettingsView v-else-if="tab === 'settings'" />
+      <LogView v-else />
+    </main>
+  </template>
   <footer id="footer"></footer>
 </template>
 

@@ -74,13 +74,19 @@ pub struct Config {
     pub folders: Vec<Folder>,
 }
 
+/// One less than the CPU threads, leaving one for file sharing and DSM, which
+/// matter more than OCR finishing sooner.
+pub fn default_threads() -> usize {
+    std::thread::available_parallelism().map_or(1, |n| n.get().saturating_sub(1)).clamp(1, 16)
+}
+
 impl Default for Config {
     fn default() -> Self {
         Config {
             languages: "eng".into(),
             models: crate::models::ModelSet::Fast,
             rotate_pages: true,
-            threads: 2,
+            threads: default_threads(),
             settle_seconds: 10,
             rescan_seconds: 300,
             debug_logging: false,
@@ -227,7 +233,8 @@ mod tests {
     fn missing_fields_use_defaults() {
         let c: Config =
             serde_json::from_str(r#"{"languages":"swe","folders":[{"input":"/a","output":"/b"}]}"#).unwrap();
-        assert_eq!(c.threads, 2);
+        assert_eq!(c.threads, default_threads());
+        assert!((1..=16).contains(&c.threads));
         assert_eq!(c.failed_folder, "failed");
         assert_eq!(c.folders[0].original, Original::Backup);
         assert!(c.folders[0].enabled);

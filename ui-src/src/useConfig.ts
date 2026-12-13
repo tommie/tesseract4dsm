@@ -5,6 +5,10 @@ import { getConfig, saveConfig, type Config } from './api'
 // config. Module-level state keeps unsaved edits when switching tabs.
 const config = ref<Config | null>(null)
 const installed = ref<string[]>([])
+/** Whether a config was ever saved; if not, the setup wizard is offered. */
+const configured = ref(true)
+/** CPU threads, for suggesting how many pages to process in parallel. */
+const cpus = ref(1)
 const error = ref<string | null>(null)
 const saved = ref(false)
 const saving = ref(false)
@@ -27,6 +31,8 @@ async function load() {
     const r = await getConfig()
     config.value = r.config
     installed.value = r.languages
+    configured.value = r.configured
+    cpus.value = r.cpus
   } catch (e) {
     error.value = (e as Error).message
   }
@@ -45,6 +51,7 @@ async function save() {
     }
     config.value = (await saveConfig(body)).config
     saved.value = true
+    configured.value = true
   } catch (e) {
     error.value = (e as Error).message
   } finally {
@@ -61,5 +68,5 @@ async function reset() {
 
 export function useConfig() {
   loading ??= load()
-  return { config, installed, error, saved, saving, save, reset, loaded }
+  return { config, installed, configured, cpus, error, saved, saving, save, reset, loaded }
 }

@@ -117,13 +117,16 @@ async function call<T>(method: 'GET' | 'POST', action: string, body?: unknown): 
 }
 
 export const getStatus = () => call<Status>('GET', 'status')
-export const getConfig = () => call<{ config: Config; languages: string[] }>('GET', 'config')
+export const getConfig = () =>
+  call<{ config: Config; languages: string[]; configured: boolean; cpus: number }>('GET', 'config')
 export const saveConfig = (config: Config) => call<{ config: Config }>('POST', 'config', config)
 export const getOlderJobs = (before: number) => call<{ jobs: Job[] }>('GET', `jobs&before=${before}`)
 export const clearHistory = () => call<{ deleted: number }>('POST', 'clear')
 export const getJobLog = (id: number) => call<{ log: string | null }>('GET', `joblog&id=${id}`)
 export const getPackageLog = (full: boolean) =>
   call<{ log: string; truncated: boolean }>('GET', full ? 'log&full=1' : 'log')
+/** Creates one folder inside an existing one (the setup wizard's input folder). */
+export const makeFolder = (path: string) => call<{ path: string }>('POST', 'mkdir', { path })
 export const retryJob = (id: number) => call<{ path: string }>('POST', `retry&id=${id}`)
 
 // Saves text as a file. Works from DSM's iframe, unlike a plain link to the
