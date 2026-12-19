@@ -37,6 +37,10 @@ test what you submit, and be ready to explain why it is the way it is.
   watches per user. A file is processed once its size and mtime have been
   unchanged for `settle_seconds`. Files and folders are never followed
   through symbolic links, since other users can write to shared folders.
+  The daemon also polls `/proc/self/mountinfo`, which reports every mount
+  and unmount, so a folder on an encrypted shared folder is watched as soon
+  as a user mounts it, and a watch left on a mount point's underlying
+  directory is moved to the mounted one.
 - **Document date.** The first date right after a configured label, using
   only the labels of languages Tesseract recognized in the document. Dates
   without a label are not used.

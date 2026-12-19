@@ -8,8 +8,9 @@
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Seek, Write};
 use std::os::fd::AsRawFd;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant, SystemTime};
@@ -97,6 +98,12 @@ pub const RESCAN_TRIGGER: &str = "rescan";
 /// A file version that crashed the daemon this often is given up on.
 const MAX_CRASHES: i64 = 2;
 
+/// Whose changes tell us something was mounted (see `Daemon::mounts`).
+const MOUNTINFO: &str = "/proc/self/mountinfo";
+
+/// How an unwatched folder is retried, for the UI.
+const RETRY: &str = "it's watched again as soon as it appears, e.g. when its shared folder is mounted";
+
 pub struct Daemon {
     paths: Paths,
     config: Config,
@@ -105,6 +112,15 @@ pub struct Daemon {
     inotify: Inotify,
     /// Watch descriptor -> folder index; `None` value is the config dir.
     watches: HashMap<inotify::WatchDescriptor, Option<usize>>,
+    /// The (device, inode) each watched folder had when watched. A mount on
+    /// or above a folder makes its path lead to a different directory, and
+    /// the old watch would never see a file.
+    watched_dirs: HashMap<usize, (u64, u64)>,
+    /// The mount table, which polls as ready whenever something is mounted
+    /// or unmounted, so folders on encrypted shared folders (mounted after
+    /// boot, when a user enters the key) are watched as soon as they appear.
+    /// `None` if it can't be opened; rescans then cover it.
+    mounts: Option<fs::File>,
     candidates: HashMap<PathBuf, Candidate>,
     /// Files that failed and could not be moved away; not retried unless changed.
     failed: HashMap<PathBuf, Fingerprint>,
@@ -213,6 +229,14 @@ impl Daemon {
             pool: None,
             inotify: Inotify::init().context("initializing inotify")?,
             watches: HashMap::new(),
+            watched_dirs: HashMap::new(),
+            mounts: match fs::File::open(MOUNTINFO) {
+                Ok(f) => Some(f),
+                Err(e) => {
+                    log::warn!("cannot open {MOUNTINFO} ({e}); newly mounted folders are only found by rescans");
+                    None
+                }
+            },
             candidates: HashMap::new(),
             failed,
             state: State {
@@ -273,6 +297,7 @@ impl Daemon {
             let _ = self.inotify.watches().remove(wd);
         }
         self.watches.clear();
+        self.watched_dirs.clear();
         self.candidates.clear();
         self.state.folders.clear();
 
@@ -286,29 +311,15 @@ impl Daemon {
             Err(e) => log::error!("cannot watch {} for config changes: {e}", config_dir.display()),
         }
 
-        for (i, f) in self.config.folders.iter().enumerate() {
-            if !f.enabled {
-                // Listed anyway, so the UI can tell "disabled" from "none".
-                self.state.folders.push(FolderState {
-                    input: f.input.display().to_string(),
-                    enabled: false,
-                    error: None,
-                });
-                continue;
+        for i in 0..self.config.folders.len() {
+            let f = &self.config.folders[i];
+            // Disabled folders are listed anyway, so the UI can tell
+            // "disabled" from "none".
+            let (input, enabled) = (f.input.clone(), f.enabled);
+            self.state.folders.push(FolderState { input: input.display().to_string(), enabled, error: None });
+            if enabled && let Err(e) = self.watch_folder(i) {
+                log::error!("cannot watch {}: {e}", input.display());
             }
-            let r = self.inotify.watches().add(&f.input, FOLDER_EVENTS);
-            let error = match r {
-                Ok(wd) => {
-                    self.watches.insert(wd, Some(i));
-                    None
-                }
-                Err(e) => {
-                    // Still covered by rescans, if the folder becomes readable.
-                    log::error!("cannot watch {}: {e}", f.input.display());
-                    Some(e.to_string())
-                }
-            };
-            self.state.folders.push(FolderState { input: f.input.display().to_string(), enabled: true, error });
         }
         self.last_scan = None;
         self.write_state();
@@ -436,16 +447,27 @@ impl Daemon {
             }
 
             // Wake at least every second to check whether candidates settled.
-            let mut pfd = libc::pollfd { fd: self.inotify.as_raw_fd(), events: libc::POLLIN, revents: 0 };
-            let n = unsafe { libc::poll(&mut pfd, 1, 1000) };
+            let mut pfds = [
+                libc::pollfd { fd: self.inotify.as_raw_fd(), events: libc::POLLIN, revents: 0 },
+                // A mount table change shows as POLLPRI (and POLLERR).
+                libc::pollfd {
+                    fd: self.mounts.as_ref().map_or(-1, |f| f.as_raw_fd()),
+                    events: libc::POLLPRI,
+                    revents: 0,
+                },
+            ];
+            let n = unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as libc::nfds_t, 1000) };
             if n < 0 {
                 let err = std::io::Error::last_os_error();
                 if err.kind() != std::io::ErrorKind::Interrupted {
                     return Err(err).context("polling inotify");
                 }
             }
-            if n > 0 {
+            if n > 0 && pfds[0].revents != 0 {
                 self.read_events(&mut buf)?;
+            }
+            if n > 0 && pfds[1].revents & (libc::POLLPRI | libc::POLLERR) != 0 {
+                self.mounts_changed();
             }
             self.poll_download();
             self.model_upkeep();
@@ -465,13 +487,15 @@ impl Daemon {
                         continue;
                     }
                     // The kernel dropped the watch: the folder was deleted,
-                    // renamed or unmounted. Rescans try to watch it again.
+                    // renamed or unmounted. Mount changes and rescans try
+                    // to watch it again.
                     if ev.mask.contains(inotify::EventMask::IGNORED) {
                         if let Some(Some(folder)) = self.watches.remove(&ev.wd) {
+                            self.watched_dirs.remove(&folder);
                             let input = &self.config.folders[folder].input;
                             log::warn!("stopped watching {}: the folder was removed or unmounted", input.display());
                             if let Some(st) = self.state.folders.get_mut(folder) {
-                                st.error = Some("the folder was removed or unmounted".into());
+                                st.error = Some(format!("the folder was removed or unmounted; {RETRY}"));
                             }
                             self.write_state();
                         }
@@ -507,21 +531,80 @@ impl Daemon {
         Ok(())
     }
 
+    /// Watches folder `i`, recording the directory watched, and reports
+    /// the outcome in the state for the UI.
+    fn watch_folder(&mut self, i: usize) -> std::io::Result<()> {
+        let input = self.config.folders[i].input.clone();
+        let r = fs::metadata(&input).and_then(|m| {
+            let wd = self.inotify.watches().add(&input, FOLDER_EVENTS)?;
+            Ok((wd, (m.dev(), m.ino())))
+        });
+        let error = match &r {
+            Ok((wd, dir)) => {
+                self.watches.insert(wd.clone(), Some(i));
+                self.watched_dirs.insert(i, *dir);
+                None
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(format!("not found; {RETRY}")),
+            Err(e) => Some(format!("{e}; {RETRY}")),
+        };
+        if let Some(st) = self.state.folders.get_mut(i) {
+            st.error = error;
+        }
+        r.map(|_| ())
+    }
+
     /// Watches enabled folders that lost (or never got) their watch, e.g.
     /// after being recreated or remounted.
     fn rewatch(&mut self) {
-        for (i, f) in self.config.folders.iter().enumerate() {
-            if !f.enabled || self.watches.values().any(|w| *w == Some(i)) {
+        for i in 0..self.config.folders.len() {
+            if !self.config.folders[i].enabled || self.watched_dirs.contains_key(&i) {
                 continue;
             }
-            if let Ok(wd) = self.inotify.watches().add(&f.input, FOLDER_EVENTS) {
-                log::info!("watching {} again", f.input.display());
-                self.watches.insert(wd, Some(i));
-                if let Some(st) = self.state.folders.get_mut(i) {
-                    st.error = None;
-                }
+            if self.watch_folder(i).is_ok() {
+                log::info!("watching {} again", self.config.folders[i].input.display());
             }
         }
+    }
+
+    /// Something was mounted or unmounted. Folders whose path now leads to
+    /// a different directory (a share mounted over its empty mount point)
+    /// are watched anew, and a rescan picks up their files and watches
+    /// folders that just appeared.
+    fn mounts_changed(&mut self) {
+        if let Some(f) = &mut self.mounts {
+            // Reading the table to the end acknowledges the change;
+            // otherwise poll keeps reporting it.
+            let mut sink = Vec::new();
+            let r = f.seek(std::io::SeekFrom::Start(0)).and_then(|_| f.read_to_end(&mut sink));
+            if let Err(e) = r {
+                log::warn!("cannot read {MOUNTINFO} ({e}); newly mounted folders are only found by rescans");
+                self.mounts = None;
+            }
+        }
+        log::info!("mounts changed; checking the input folders");
+        let moved: Vec<usize> = self
+            .watched_dirs
+            .iter()
+            .filter(|&(&i, &dir)| {
+                fs::metadata(&self.config.folders[i].input).map(|m| (m.dev(), m.ino())).ok() != Some(dir)
+            })
+            .map(|(&i, _)| i)
+            .collect();
+        for i in moved {
+            let input = &self.config.folders[i].input;
+            if input.is_dir() {
+                log::info!("{} is now on another mount; watching it anew", input.display());
+            } else {
+                log::warn!("stopped watching {}: the folder was unmounted", input.display());
+            }
+            self.watched_dirs.remove(&i);
+            if let Some(wd) = self.watches.iter().find(|&(_, w)| *w == Some(i)).map(|(wd, _)| wd.clone()) {
+                self.watches.remove(&wd);
+                let _ = self.inotify.watches().remove(wd);
+            }
+        }
+        self.last_scan = None;
     }
 
     /// Lists all input folders, adding PDFs as candidates.
