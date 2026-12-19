@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+
+## [v0.4.1] - 2026-12-19
+
+### Changed
 - An input folder that isn't there, e.g. on an encrypted shared folder that is mounted after a reboot, is watched as soon as it's mounted, instead of at the next rescan, and Status says it will be.
 
 ## [v0.4.0] - 2026-12-13
